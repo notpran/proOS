@@ -6,6 +6,7 @@
 #include "interrupts.h"
 #include "io.h"
 #include "klog.h"
+#include "pit.h"
 #include "syscall.h"
 #include "vfs.h"
 
@@ -92,46 +93,49 @@ static int mouse_init_controller(void)
     return 0;
 }
 
-static void fifo_push(const struct irq_event *event)
+static void feed_byte(uint8_t value, uint32_t timestamp)
 {
-    uint8_t next = (uint8_t)((fifo_tail + 1u) % MOUSE_FIFO_CAPACITY);
-    if (next == fifo_head)
-        return;
-    fifo[fifo_tail].timestamp = event->timestamp;
-    fifo[fifo_tail].dx = (int8_t)packet[1];
-    fifo[fifo_tail].dy = -(int8_t)packet[2];
-    fifo[fifo_tail].wheel = 0;
-    fifo[fifo_tail].buttons = packet[0] & 0x07u;
-    fifo_tail = next;
-}
-
-static int fifo_pop(mouse_user_event_t *event)
-{
-    if (fifo_head == fifo_tail)
-        return 0;
-    if (event)
-        *event = fifo[fifo_head];
-    fifo_head = (uint8_t)((fifo_head + 1u) % MOUSE_FIFO_CAPACITY);
-    return 1;
+    if (packet_count == 0)
+    {
+        if ((value & 0x08u) == 0u || (value & 0xC0u) != 0u)
+            return;
+    }
+    packet[packet_count++] = value;
+    if (packet_count == 3)
+    {
+        uint8_t next = (uint8_t)((fifo_tail + 1u) % MOUSE_FIFO_CAPACITY);
+        if (next != fifo_head)
+        {
+            fifo[fifo_tail].timestamp = timestamp;
+            fifo[fifo_tail].dx = (int8_t)packet[1];
+            fifo[fifo_tail].dy = -(int8_t)packet[2];
+            fifo[fifo_tail].wheel = 0;
+            fifo[fifo_tail].buttons = packet[0] & 0x07u;
+            fifo_tail = next;
+        }
+        packet_count = 0;
+    }
 }
 
 static void process_pending_events(void)
 {
     struct irq_event event;
     while (irq_mailbox_receive(&mouse_mailbox, &event))
+        feed_byte((uint8_t)(event.data & 0xFFu), event.timestamp);
+}
+
+static void poll_controller_stream(void)
+{
+    for (uint32_t count = 0; count < 64u; ++count)
     {
-        uint8_t value = (uint8_t)(event.data & 0xFFu);
-        if (packet_count == 0)
-        {
-            if ((value & 0x08u) == 0u || (value & 0xC0u) != 0u)
-                continue;
-        }
-        packet[packet_count++] = value;
-        if (packet_count == 3)
-        {
-            fifo_push(&event);
-            packet_count = 0;
-        }
+        uint8_t status = inb(MOUSE_STATUS);
+        if ((status & 1u) == 0u)
+            break;
+        /* The output buffer is shared with the keyboard; only drain bytes
+         * tagged as auxiliary (mouse), never touch keyboard data. */
+        if ((status & 0x20u) == 0u)
+            break;
+        feed_byte(inb(MOUSE_DATA), (uint32_t)get_ticks());
     }
 }
 
@@ -151,7 +155,13 @@ static int32_t sys_mouse_poll(struct syscall_envelope *message)
     if (syscall_validate_user_buffer(event, sizeof(*event)) < 0)
         return -1;
     process_pending_events();
-    return fifo_pop(event);
+    poll_controller_stream();
+    if (fifo_head == fifo_tail)
+        return 0;
+    if (event)
+        *event = fifo[fifo_head];
+    fifo_head = (uint8_t)((fifo_head + 1u) % MOUSE_FIFO_CAPACITY);
+    return 1;
 }
 
 int module_init(void)

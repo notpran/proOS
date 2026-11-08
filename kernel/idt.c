@@ -2,6 +2,7 @@
 #include "pic.h"
 #include "vga.h"
 #include "pit.h"
+#include "proc.h"
 
 #include <stdint.h>
 #include <stddef.h>
@@ -249,6 +250,29 @@ void isr_handler(struct regs *frame)
             vga_write("EFLAGS: ");
             vga_write_hex32(frame->eflags);
             vga_write_line("");
+            vga_write("ESP(pre): ");
+            vga_write_hex32(frame->esp);
+            vga_write_line("");
+            vga_write("EBP(pre): ");
+            vga_write_hex32(frame->ebp);
+            vga_write_line("");
+            {
+                struct process *faulted = process_current();
+                if (faulted)
+                {
+                    vga_write("task pid: ");
+                    vga_write_hex32((uint32_t)faulted->pid);
+                    vga_write(" entry: ");
+                    vga_write_hex32((uint32_t)(uintptr_t)faulted->entry);
+                    vga_write(" ctx.esp: ");
+                    vga_write_hex32(faulted->ctx.esp);
+                    vga_write_line("");
+                }
+                else
+                {
+                    vga_write_line("task: none (pre-scheduler)");
+                }
+            }
         }
         vga_write_line("System halted.");
         for (;;)
@@ -432,7 +456,8 @@ static void mailbox_push(struct irq_mailbox *box, const struct irq_event *event)
     if (!box || !event)
         return;
 
-    spinlock_lock(&box->lock);
+    uint32_t lock_flags;
+    spinlock_lock_irqsave(&box->lock, &lock_flags);
     if (box->count >= IRQ_MAILBOX_CAPACITY)
     {
         box->head = (uint8_t)((box->head + 1) % IRQ_MAILBOX_CAPACITY);
@@ -442,7 +467,7 @@ static void mailbox_push(struct irq_mailbox *box, const struct irq_event *event)
     box->entries[box->tail] = *event;
     box->tail = (uint8_t)((box->tail + 1) % IRQ_MAILBOX_CAPACITY);
     ++box->count;
-    spinlock_unlock(&box->lock);
+    spinlock_unlock_irqrestore(&box->lock, lock_flags);
 }
 
 int irq_mailbox_receive(struct irq_mailbox *box, struct irq_event *out)
@@ -451,7 +476,8 @@ int irq_mailbox_receive(struct irq_mailbox *box, struct irq_event *out)
         return 0;
 
     int result = 0;
-    spinlock_lock(&box->lock);
+    uint32_t lock_flags;
+    spinlock_lock_irqsave(&box->lock, &lock_flags);
     if (box->count > 0)
     {
         *out = box->entries[box->head];
@@ -459,7 +485,7 @@ int irq_mailbox_receive(struct irq_mailbox *box, struct irq_event *out)
         --box->count;
         result = 1;
     }
-    spinlock_unlock(&box->lock);
+    spinlock_unlock_irqrestore(&box->lock, lock_flags);
     return result;
 }
 
@@ -469,9 +495,10 @@ int irq_mailbox_peek(struct irq_mailbox *box)
         return 0;
 
     int count;
-    spinlock_lock(&box->lock);
+    uint32_t lock_flags;
+    spinlock_lock_irqsave(&box->lock, &lock_flags);
     count = box->count;
-    spinlock_unlock(&box->lock);
+    spinlock_unlock_irqrestore(&box->lock, lock_flags);
     return count;
 }
 
@@ -479,11 +506,12 @@ void irq_mailbox_flush(struct irq_mailbox *box)
 {
     if (!box)
         return;
-    spinlock_lock(&box->lock);
+    uint32_t lock_flags;
+    spinlock_lock_irqsave(&box->lock, &lock_flags);
     box->head = 0;
     box->tail = 0;
     box->count = 0;
-    spinlock_unlock(&box->lock);
+    spinlock_unlock_irqrestore(&box->lock, lock_flags);
 }
 
 void irq_dispatch_event(int irq, uint32_t data)
@@ -495,10 +523,14 @@ void irq_dispatch_event(int irq, uint32_t data)
     for (size_t i = 0; i < IRQ_MAX_MAILBOX_SUBSCRIBERS; ++i)
         targets[i] = NULL;
 
-    spinlock_lock(&irq_table_lock);
+    /* Runs both from IRQ context (IF=0) and from syscall context (IF=1);
+     * the irqsave form prevents a nested interrupt from re-entering the
+     * same lock held by the preempted syscall. */
+    uint32_t table_flags;
+    spinlock_lock_irqsave(&irq_table_lock, &table_flags);
     for (size_t i = 0; i < IRQ_MAX_MAILBOX_SUBSCRIBERS; ++i)
         targets[i] = irq_table[irq].mailboxes[i];
-    spinlock_unlock(&irq_table_lock);
+    spinlock_unlock_irqrestore(&irq_table_lock, table_flags);
 
     struct irq_event event;
     event.irq = (uint8_t)irq;

@@ -324,10 +324,6 @@ void kmain(void)
     net_init();
 
     e1000_driver_init();
-    module_system_init();
-    kb_init();
-    klog_info("kernel: keyboard IRQ path ready");
-    klog_info("kernel: module system online");
     volmgr_init();
     klog_info("kernel: volume manager ready");
     security_system_init();
@@ -338,6 +334,14 @@ void kmain(void)
     klog_info("kernel: sync primitives ready");
     syscall_init();
     klog_info("kernel: syscall layer ready");
+    /* module_system_init()/kb_init() must run AFTER syscall_init():
+     * syscall_init() clears the syscall table, so any dynamic handlers
+     * registered earlier (keyboard, mouse, module syscalls) would be
+     * silently wiped and every input poll syscall would fail. */
+    module_system_init();
+    kb_init();
+    klog_info("kernel: keyboard IRQ path ready");
+    klog_info("kernel: module system online");
 
     uint32_t svc_rights = IPC_RIGHT_SEND | IPC_RIGHT_RECV;
     service_register(SYSTEM_SERVICE_FSD, "fsd", user_fsd, svc_rights);
