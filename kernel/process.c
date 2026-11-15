@@ -41,6 +41,13 @@ static struct process *idle_process = NULL;
 static struct process *sleep_list = NULL;
 static int next_pid = 1;
 static int scheduler_active = 0;
+/* 1 only while a thread actually owns the CPU. The scheduler loop runs
+ * on the boot stack while thread contexts point into processes[].stack,
+ * so timer-driven preemption must never fire against the scheduler's own
+ * execution path: doing so saved the boot-stack esp into a thread's ctx
+ * and double-resumed the scheduler loop, corrupting frames (#UD with a
+ * garbage EIP). */
+static int thread_cpu_owned = 0;
 static int scheduler_channel_id = -1;
 
 enum scheduler_event_type
@@ -1015,11 +1022,23 @@ void process_schedule(void)
 		if (!next)
 			next = idle_process;
 
+		thread_cpu_owned = 0;
 		current_process = next;
 		next->state = PROC_RUNNING;
 		scheduler_arm_timeslice(next);
 
+		/* Park with interrupts disabled so no timer tick can land between
+		 * the ownership flag and the switch; the thread re-enables them via
+		 * its saved EFLAGS (0x202). */
+		__asm__ __volatile__("cli" ::: "memory");
+		thread_cpu_owned = 1;
 		context_switch(&scheduler_ctx, &next->ctx);
+
+		/* Any resume point lands here (thread blocked/yielded/preempted).
+		 * The parked frame was saved with IF=0: reclaim ownership first,
+		 * then re-enable interrupts for bookkeeping. */
+		thread_cpu_owned = 0;
+		__asm__ __volatile__("sti" ::: "memory");
 
 		struct process *finished = current_process;
 		scheduler_account_runtime(finished);
@@ -1137,6 +1156,12 @@ void process_scheduler_tick(void)
 
 	uint64_t now = get_ticks();
 	wake_sleepers(now);
+
+	/* Only a thread that actually owns the CPU may be preempted. When the
+	 * scheduler loop (boot stack) is executing, current_process is merely
+	 * the parked/stale pointer and must never be switched away. */
+	if (!thread_cpu_owned)
+		return;
 
 	struct process *proc_exec = current_process;
 	if (!proc_exec)

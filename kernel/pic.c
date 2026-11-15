@@ -62,11 +62,19 @@ void pic_send_eoi(uint8_t irq)
 void pic_clear_mask(uint8_t irq)
 {
     irq_mask &= (uint16_t)(~(1U << irq));
+    /* Slave PIC lines (IRQ 8-15) only reach the CPU through the master's
+     * cascade line (IRQ 2). Unmasking a slave line without also unmasking
+     * the cascade leaves it permanently silent (e.g. IRQ12 mouse). */
+    if (irq >= 8)
+        irq_mask &= (uint16_t)(~(1U << 2));
     pic_apply_mask();
 }
 
 void pic_set_mask(uint8_t irq)
 {
     irq_mask |= (uint16_t)(1U << irq);
+    /* Re-mask the cascade once no slave line remains unmasked. */
+    if (irq >= 8 && ((irq_mask >> 8) & 0xFFu) == 0xFFu)
+        irq_mask |= (uint16_t)(1U << 2);
     pic_apply_mask();
 }

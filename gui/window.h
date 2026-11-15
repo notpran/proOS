@@ -26,6 +26,7 @@ typedef struct
     uint32_t code;
     uint32_t buttons;
     uint32_t flags;
+    uint32_t ch;
 } gui_event_t;
 
 struct gui_window;

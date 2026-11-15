@@ -138,6 +138,7 @@ static int32_t sys_ipc_recv_handler(struct syscall_envelope *msg)
     pid_t source = (pid_t)msg->args[0];
     void *buffer = (void *)(uintptr_t)msg->args[1];
     size_t max = (size_t)msg->args[2];
+    uint32_t flags = (msg->argc >= 4) ? msg->args[3] : 0u;
 
     if (max > 0 && !syscall_validate_user_buffer(buffer, max))
         return -1;
@@ -146,7 +147,7 @@ static int32_t sys_ipc_recv_handler(struct syscall_envelope *msg)
     uint8_t scratch[CONFIG_MSG_DATA_MAX];
     uint8_t *recv_buf = (scratch_cap > 0) ? scratch : NULL;
 
-    int rc = ipc_recv(source, recv_buf, scratch_cap);
+    int rc = ipc_recv(source, recv_buf, scratch_cap, flags);
     if (rc <= 0)
         return rc;
 

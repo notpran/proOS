@@ -22,6 +22,7 @@ typedef struct
     uint32_t code;
     uint32_t buttons;
     uint32_t flags;
+    uint32_t ch;
 } gui_input_event_t;
 
 #define GUI_INPUT_FLAG_REPEAT 0x00000001u

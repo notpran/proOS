@@ -66,6 +66,25 @@ static int mouse_write(uint8_t value)
     return 0;
 }
 
+static int mouse_read_ack(void)
+{
+    for (uint32_t round = 0; round < 8u; ++round)
+    {
+        if (wait_read() < 0)
+            return -1;
+        uint8_t value = inb(MOUSE_DATA);
+        if (value == 0xFAu)
+            return 0;
+        if (value == 0xFEu)
+            return -1;
+        if (value == 0xFCu || value == 0xFFu)
+            return -1;
+        /* Anything else is keyboard traffic sharing the output buffer;
+         * skip it and keep waiting for the ACK. */
+    }
+    return -1;
+}
+
 static int mouse_init_controller(void)
 {
     uint8_t config;
@@ -88,9 +107,7 @@ static int mouse_init_controller(void)
     outb(MOUSE_DATA, config);
     if (mouse_write(MOUSE_ENABLE) < 0)
         return -1;
-    if (wait_read() < 0 || inb(MOUSE_DATA) != 0xFAu)
-        return -1;
-    return 0;
+    return mouse_read_ack();
 }
 
 static void feed_byte(uint8_t value, uint32_t timestamp)
@@ -143,7 +160,10 @@ static void mouse_irq_handler(struct regs *frame, void *context)
 {
     (void)frame;
     (void)context;
-    if (inb(MOUSE_STATUS) & 1u)
+    uint8_t status = inb(MOUSE_STATUS);
+    /* Only consume auxiliary-tagged bytes; the output buffer is shared
+     * with the keyboard and IRQ1 owns non-aux data. */
+    if ((status & 1u) && (status & 0x20u))
         irq_dispatch_event(MOUSE_IRQ, inb(MOUSE_DATA));
 }
 
@@ -173,13 +193,9 @@ int module_init(void)
     packet_count = 0;
     if (!devmgr_find("ps2ctrl0") && devmgr_register_device(&controller, NULL) < 0)
         return -1;
-    if (mouse_init_controller() < 0)
-    {
-        klog_warn("ps2mouse.driver: controller unavailable");
-        return -1;
-    }
-    if (devmgr_register_device(&device, NULL) < 0)
-        return -1;
+
+    /* Register the IRQ path first so bytes produced during controller
+     * programming are captured in the mailbox instead of being lost. */
     irq_mailbox_init(&mouse_mailbox);
     if (irq_register_shared_handler(MOUSE_IRQ, mouse_irq_handler, NULL) < 0)
         return -1;
@@ -197,8 +213,18 @@ int module_init(void)
         return -1;
     }
     syscall_registered = 1;
-    vfs_write_file("/Devices/ps2mouse0.status", "mouse: ready\n", 13);
-    klog_info("ps2mouse.driver: controller initialized");
+
+    int controller_ready = mouse_init_controller();
+    if (controller_ready < 0)
+        klog_warn("ps2mouse.driver: controller init incomplete; will rely on polling drain");
+    else
+        klog_info("ps2mouse.driver: controller initialized");
+
+    if (devmgr_register_device(&device, NULL) < 0)
+        klog_warn("ps2mouse.driver: device registration failed");
+    vfs_write_file("/Devices/ps2mouse0.status",
+                   controller_ready == 0 ? "mouse: ready\n" : "mouse: degraded\n",
+                   controller_ready == 0 ? 13 : 15);
     return 0;
 }
 

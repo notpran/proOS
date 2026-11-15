@@ -2,12 +2,21 @@
 
 #include "compositor.h"
 #include "graphics.h"
+#include "shell.h"
 #include "window.h"
 #include "proc.h"
 #include "input.h"
 #include "../kernel/cli.h"
 
 static int desktop_ready;
+
+#define DESKTOP_TEXT_SLOTS 3
+#define DESKTOP_TEXT_CAPACITY 64
+#define DESKTOP_TEXT_INK 0x001F2937u
+
+static char window_text[DESKTOP_TEXT_SLOTS][DESKTOP_TEXT_CAPACITY];
+static size_t window_text_len[DESKTOP_TEXT_SLOTS];
+static uint32_t window_text_fill[DESKTOP_TEXT_SLOTS];
 
 static void paint_demo_surface(gui_window_t *window, uint32_t fill, uint32_t border, uint32_t line)
 {
@@ -32,6 +41,31 @@ static void test_app_event(struct gui_window *window, const gui_event_t *event)
         gui_window_move(window, window->x, window->y - 8);
     else if (event->type == GUI_EVENT_KEY_DOWN && event->code == GUI_KEY_ARROW_DOWN)
         gui_window_move(window, window->x, window->y + 8);
+    else if (event->type == GUI_EVENT_KEY_DOWN)
+    {
+        size_t slot = (size_t)window->id % DESKTOP_TEXT_SLOTS;
+        uint32_t ch = event->ch;
+
+        if (ch == 0x08u || ch == 0x7Fu)
+        {
+            if (window_text_len[slot] > 0)
+                --window_text_len[slot];
+        }
+        else if (ch >= 0x20u && ch < 0x7Fu &&
+                 window_text_len[slot] + 1u < DESKTOP_TEXT_CAPACITY)
+        {
+            window_text[slot][window_text_len[slot]++] = (char)ch;
+        }
+        else
+        {
+            return;
+        }
+
+        window_text[slot][window_text_len[slot]] = '\0';
+        gfx_fill_rect(window->surface, 12, 30, (int)window->width - 24, 10,
+                      window_text_fill[slot]);
+        gui_shell_draw_text(window->surface, 12, 30, window_text[slot], DESKTOP_TEXT_INK);
+    }
 }
 
 int gui_desktop_init(void)
@@ -69,6 +103,9 @@ int gui_desktop_init(void)
     paint_demo_surface(back_window, 0x00F8FAFCu, 0x0038BDF8u, 0x002563EBu);
     paint_demo_surface(front_window, 0x00FDE68Au, 0x00D97706u, 0x00924C0Eu);
     paint_demo_surface(edge_window, 0x00A7F3D0u, 0x00047857u, 0x00065F46u);
+    window_text_fill[(size_t)back_window->id % DESKTOP_TEXT_SLOTS] = 0x00F8FAFCu;
+    window_text_fill[(size_t)front_window->id % DESKTOP_TEXT_SLOTS] = 0x00FDE68Au;
+    window_text_fill[(size_t)edge_window->id % DESKTOP_TEXT_SLOTS] = 0x00A7F3D0u;
     gui_window_show(back_window);
     gui_window_show(front_window);
     gui_window_show(edge_window);
@@ -112,6 +149,7 @@ int gui_desktop_run_input_event(const gui_input_event_t *input)
     event.code = input->code;
     event.buttons = input->buttons;
     event.flags = input->flags;
+    event.ch = input->ch;
     gui_compositor_dispatch(&event);
     return 0;
 }

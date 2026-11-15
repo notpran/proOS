@@ -86,9 +86,14 @@ static inline int sys_ipc_send(pid_t target, const void *buffer, size_t size)
     return (int)sys_call(SYS_IPC_SEND, 3, (uint32_t)target, (uint32_t)(uintptr_t)buffer, (uint32_t)size, 0);
 }
 
+static inline int sys_ipc_recv_ex(pid_t source, void *buffer, size_t max, uint32_t flags)
+{
+    return (int)sys_call(SYS_IPC_RECV, 4, (uint32_t)source, (uint32_t)(uintptr_t)buffer, (uint32_t)max, flags);
+}
+
 static inline int sys_ipc_recv(pid_t source, void *buffer, size_t max)
 {
-    return (int)sys_call(SYS_IPC_RECV, 3, (uint32_t)source, (uint32_t)(uintptr_t)buffer, (uint32_t)max, 0);
+    return sys_ipc_recv_ex(source, buffer, max, 0);
 }
 
 static inline int sys_ipc_share(pid_t target, void *addr, size_t pages)

@@ -73,6 +73,7 @@ void user_inputd(void)
             event.code = key_code;
             event.buttons = 0;
             event.flags = (!release && key_state[key_code] != 0) ? GUI_INPUT_FLAG_REPEAT : 0;
+            event.ch = (uint32_t)(uint8_t)keyboard.ch;
             key_state[key_code] = release ? 0 : 1;
             if (send_input_event(&gui_pid, &event) < 0)
                 break;
@@ -86,6 +87,7 @@ void user_inputd(void)
             event.code = 0;
             event.buttons = mouse.buttons;
             event.flags = 0;
+            event.ch = 0;
             if (send_input_event(&gui_pid, &event) < 0)
                 break;
             uint32_t changed = previous_buttons ^ mouse.buttons;
@@ -95,6 +97,7 @@ void user_inputd(void)
                     continue;
                 event.type = (mouse.buttons & button) ? GUI_INPUT_MOUSE_BUTTON_DOWN : GUI_INPUT_MOUSE_BUTTON_UP;
                 event.code = button;
+                event.ch = 0;
                 if (send_input_event(&gui_pid, &event) < 0)
                     break;
             }

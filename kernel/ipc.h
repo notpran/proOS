@@ -11,7 +11,7 @@ void ipc_attach_process(struct process *proc);
 void ipc_detach_process(struct process *proc);
 
 int ipc_send(pid_t target, const void *msg, size_t size);
-int ipc_recv(pid_t source, void *buffer, size_t max);
+int ipc_recv(pid_t source, void *buffer, size_t max, uint32_t flags);
 int ipc_share(pid_t target, void *addr, size_t pages);
 
 int ipc_cap_grant(pid_t owner, pid_t target, uint32_t rights);

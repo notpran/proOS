@@ -17,6 +17,17 @@ static volatile int shift_active = 0;
 static volatile int extended_active = 0;
 static int legacy_syscall_registered;
 
+struct kb_event
+{
+    uint32_t timestamp;
+    uint32_t payload;
+    char ch;
+};
+
+static volatile struct kb_event events[KB_BUFFER_SIZE];
+static volatile uint32_t ev_head = 0;
+static volatile uint32_t ev_tail = 0;
+
 #define SYS_LEGACY_KBD_POLL (SYS_DYNAMIC_BASE + 2u)
 
 static int32_t sys_legacy_kbd_poll(struct syscall_envelope *message)
@@ -35,20 +46,22 @@ static int32_t sys_legacy_kbd_poll(struct syscall_envelope *message)
     event = (struct legacy_keyboard_event *)(uintptr_t)message->args[0];
     if (syscall_validate_user_buffer(event, sizeof(*event)) < 0)
         return -1;
-    event->ch = (uint8_t)kb_getchar();
-    if (!event->ch)
+
+    /* The ring is filled by the IRQ handler. If interrupts are starved the
+     * controller can still be drained directly from here; it feeds the same
+     * ring, so both paths share one event source. */
+    if (!kb_poll_event(&event->timestamp, &event->payload, (char *)&event->ch))
     {
         if (!kb_poll())
             return 0;
-        event->ch = (uint8_t)kb_getchar();
+        if (!kb_poll_event(&event->timestamp, &event->payload, (char *)&event->ch))
+            return 0;
     }
 
-    event->timestamp = (uint32_t)get_ticks();
-    event->payload = 0;
     event->reserved[0] = 0;
     event->reserved[1] = 0;
     event->reserved[2] = 0;
-    return event->ch ? 1 : 0;
+    return 1;
 }
 
 static const char keymap[128] = {
@@ -102,14 +115,30 @@ static void buffer_push(char c)
     }
 }
 
-static void dispatch_scancode(uint8_t scancode, int release, int extended)
+/* Every recognized scancode becomes both a CLI char (when it has one) and
+ * a full-payload event for the GUI path. Releases never enqueue a char. */
+static void kb_event_push(char c, uint32_t payload)
+{
+    if (c)
+        buffer_push(c);
+
+    struct kb_event event = { (uint32_t)get_ticks(), payload, c };
+    uint32_t next = (ev_head + 1U) % KB_BUFFER_SIZE;
+    if (next != ev_tail)
+    {
+        events[ev_head] = event;
+        ev_head = next;
+    }
+}
+
+static void dispatch_scancode(uint8_t scancode, int release, int extended, char ch)
 {
     uint32_t payload = (uint32_t)scancode;
     if (release)
         payload |= KB_EVENT_FLAG_RELEASE;
     if (extended)
         payload |= KB_EVENT_FLAG_EXTENDED;
-    irq_dispatch_event(KB_IRQ_LINE, payload);
+    kb_event_push(ch, payload);
 }
 
 static char translate_scancode(uint8_t scancode)
@@ -137,7 +166,7 @@ static void keyboard_handle_scancode(uint8_t scancode)
     {
         if (release)
         {
-            dispatch_scancode(code, 1, 1);
+            dispatch_scancode(code, 1, 1, 0);
         }
         else
         {
@@ -145,20 +174,24 @@ static void keyboard_handle_scancode(uint8_t scancode)
             {
                 case 0x48:
                     buffer_push(KB_KEY_ARROW_UP);
+                    dispatch_scancode(code, 0, 1, KB_KEY_ARROW_UP);
                     break;
                 case 0x50:
                     buffer_push(KB_KEY_ARROW_DOWN);
+                    dispatch_scancode(code, 0, 1, KB_KEY_ARROW_DOWN);
                     break;
                 case 0x4B:
                     buffer_push(KB_KEY_ARROW_LEFT);
+                    dispatch_scancode(code, 0, 1, KB_KEY_ARROW_LEFT);
                     break;
                 case 0x4D:
                     buffer_push(KB_KEY_ARROW_RIGHT);
+                    dispatch_scancode(code, 0, 1, KB_KEY_ARROW_RIGHT);
                     break;
                 default:
+                    dispatch_scancode(code, 0, 1, 0);
                     break;
             }
-            dispatch_scancode(code, 0, 1);
         }
         extended_active = 0;
         return;
@@ -166,7 +199,7 @@ static void keyboard_handle_scancode(uint8_t scancode)
 
     if (release)
     {
-        dispatch_scancode(code, 1, 0);
+        dispatch_scancode(code, 1, 0, 0);
         if (code == 0x2A || code == 0x36)
             shift_active = 0;
         return;
@@ -175,21 +208,21 @@ static void keyboard_handle_scancode(uint8_t scancode)
     if (code == 0x2A || code == 0x36)
     {
         shift_active = 1;
-        dispatch_scancode(code, 0, 0);
+        dispatch_scancode(code, 0, 0, 0);
         return;
     }
 
     if (code == 0x0E)
     {
         buffer_push('\b');
-        dispatch_scancode(code, 0, 0);
+        dispatch_scancode(code, 0, 0, '\b');
         return;
     }
 
     if (code == 0x1C)
     {
         buffer_push('\n');
-        dispatch_scancode(code, 0, 0);
+        dispatch_scancode(code, 0, 0, '\n');
         return;
     }
 
@@ -197,7 +230,7 @@ static void keyboard_handle_scancode(uint8_t scancode)
     if (c)
     {
         buffer_push(c);
-        dispatch_scancode(code, 0, 0);
+        dispatch_scancode(code, 0, 0, c);
     }
 }
 
@@ -213,6 +246,8 @@ void kb_init(void)
 {
     head = 0;
     tail = 0;
+    ev_head = 0;
+    ev_tail = 0;
     shift_active = 0;
     extended_active = 0;
     irq_install_handler(1, keyboard_irq_handler);
@@ -231,10 +266,29 @@ char kb_getchar(void)
     return c;
 }
 
+int kb_poll_event(uint32_t *timestamp_out, uint32_t *payload_out, char *ch_out)
+{
+    if (ev_head == ev_tail)
+        return 0;
+
+    *timestamp_out = events[ev_tail].timestamp;
+    *payload_out = events[ev_tail].payload;
+    if (ch_out)
+        *ch_out = events[ev_tail].ch;
+    ev_tail = (ev_tail + 1U) % KB_BUFFER_SIZE;
+    return 1;
+}
+
 int kb_poll(void)
 {
     uint8_t status = inb(0x64);
     if ((status & 0x01u) == 0u)
+        return 0;
+
+    /* The 8042 output buffer is shared with the auxiliary (mouse) device.
+     * Bit 5 tags a mouse byte; leave it for the mouse poll path so it is
+     * never decoded as a keyboard scancode. */
+    if (status & 0x20u)
         return 0;
 
     uint8_t scancode = inb(KB_DATA_PORT);

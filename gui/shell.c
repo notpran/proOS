@@ -109,6 +109,11 @@ static void draw_text(gfx_surface_t *surface, int x, int y, const char *text, ui
     }
 }
 
+void gui_shell_draw_text(gfx_surface_t *surface, int x, int y, const char *text, uint32_t color)
+{
+    draw_text(surface, x, y, text, color);
+}
+
 static void draw_icon(gfx_surface_t *surface, int x, int y, int item, uint32_t color)
 {
     gfx_fill_rect(surface, x, y, 28, 28, color);

@@ -413,7 +413,7 @@ int ipc_send(pid_t target, const void *msg, size_t size)
     return mailbox_enqueue(target_proc, sender_pid, (size > 0) ? buffer : NULL, size, 0);
 }
 
-int ipc_recv(pid_t source, void *buffer, size_t max)
+int ipc_recv(pid_t source, void *buffer, size_t max, uint32_t flags)
 {
     if (!ipc_initialized)
         return -1;
@@ -447,11 +447,16 @@ int ipc_recv(pid_t source, void *buffer, size_t max)
         if (proc->kind == THREAD_KIND_KERNEL)
             return 0;
 
+        /* Non-blocking consumers (e.g. the GUI render loop) must be able to
+         * drain the queue and return to painting when it is empty. */
+        if (flags & IPC_RECV_NONBLOCK)
+            return 0;
+
         struct ipc_mailbox_state *mailbox = &proc->ipc_mailbox;
-        uint32_t flags;
-        spinlock_lock_irqsave(&mailbox->lock, &flags);
+        uint32_t lock_flags;
+        spinlock_lock_irqsave(&mailbox->lock, &lock_flags);
         int enqueued = mailbox_push_waiter(mailbox, proc->pid);
-        spinlock_unlock_irqrestore(&mailbox->lock, flags);
+        spinlock_unlock_irqrestore(&mailbox->lock, lock_flags);
 
         if (!enqueued)
             return -1;
