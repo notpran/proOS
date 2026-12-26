@@ -60,6 +60,22 @@ make clean
 ```bash
 make run-qemu
 ```
+
+## Releases
+
+The `Release ISO` GitHub Actions workflow builds `build/proos.iso` and attaches
+it to a GitHub Release whenever a version tag is pushed.
+
+Create and push a release tag:
+
+```bash
+git tag -a v0.11.0 -m "proOS v0.11.0"
+git push origin v0.11.0
+```
+
+The workflow uploads the ISO as `proos-v0.11.0.iso` on the Release page.
+It can also be run manually from the Actions tab; manual runs upload the ISO
+as a workflow artifact without creating a release.
 ## Expected Boot Flow
 
 1. `mbr.asm` loads `stage2.asm` into 0x7E00.

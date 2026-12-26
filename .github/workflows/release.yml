@@ -1,0 +1,57 @@
+name: Release ISO
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang nasm xorriso binutils make
+
+      - name: Build ISO
+        run: |
+          make clean
+          make iso \
+            CC="clang --target=i686-elf" \
+            CROSS_PREFIX=. \
+            AS=as \
+            LD="ld -m elf_i386" \
+            OBJCOPY=objcopy \
+            HOST_CC=clang
+
+      - name: Prepare release asset
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            cp build/proos.iso "proos-${GITHUB_REF_NAME}.iso"
+          else
+            cp build/proos.iso "proos-${GITHUB_SHA::7}.iso"
+          fi
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: proos-iso
+          path: proos-*.iso
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" "proos-${GITHUB_REF_NAME}.iso" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "proOS ${GITHUB_REF_NAME}" \
+            --generate-notes
