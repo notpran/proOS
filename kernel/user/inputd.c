@@ -1,4 +1,5 @@
 #include "syslib.h"
+#include "inputd.h"
 #include "../keyboard.h"
 #include "../service_types.h"
 #include "../ipc_types.h"
@@ -6,9 +7,24 @@
 #include "../../gui/input.h"
 
 #define INPUT_KEY_STATE_COUNT 256
-#define GUI_MOUSE_SENSITIVITY 2
+#define INPUTD_MOUSE_SENSITIVITY_DEFAULT 2
 
 static uint8_t key_state[INPUT_KEY_STATE_COUNT];
+static volatile int mouse_sensitivity = INPUTD_MOUSE_SENSITIVITY_DEFAULT;
+
+int inputd_mouse_sensitivity_get(void)
+{
+    return mouse_sensitivity;
+}
+
+int inputd_mouse_sensitivity_set(int sensitivity)
+{
+    if (sensitivity < INPUTD_MOUSE_SENSITIVITY_MIN ||
+        sensitivity > INPUTD_MOUSE_SENSITIVITY_MAX)
+        return -1;
+    mouse_sensitivity = sensitivity;
+    return 0;
+}
 
 static void reset_input_state(uint32_t *previous_buttons)
 {
@@ -86,9 +102,10 @@ void user_inputd(void)
         while (sys_mouse_poll(&mouse) > 0)
         {
             gui_input_event_t event;
+            int sensitivity = inputd_mouse_sensitivity_get();
             event.type = GUI_INPUT_MOUSE_MOVE;
-            event.x = mouse.dx * GUI_MOUSE_SENSITIVITY;
-            event.y = mouse.dy * GUI_MOUSE_SENSITIVITY;
+            event.x = mouse.dx * sensitivity;
+            event.y = mouse.dy * sensitivity;
             event.code = 0;
             event.buttons = mouse.buttons;
             event.flags = 0;

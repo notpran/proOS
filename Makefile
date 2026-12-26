@@ -20,6 +20,12 @@ ifeq ($(OS),)
     OS := $(UNAME_S)
 endif
 
+ifeq ($(OS),Windows)
+    QEMU ?= /c/Program\ Files/qemu/qemu-system-i386.exe
+else
+    QEMU ?= qemu-system-i386
+endif
+
 # Executable extension for host tools.
 ifeq ($(OS),Windows)
     EXEEXT := .exe
@@ -79,6 +85,7 @@ EMBEDDED_FONT_END := _binary_$(EMBEDDED_FONT_SYMBOL_BASE)_end
 
 KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/context.o \
+		   $(BUILD_DIR)/gdt_flush.o \
 		   $(BUILD_DIR)/isr.o \
 		   $(BUILD_DIR)/irq.o \
 		   $(BUILD_DIR)/syscall_entry.o \
@@ -95,6 +102,8 @@ KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/debug.o \
 		   $(BUILD_DIR)/vga.o \
 		   $(BUILD_DIR)/memory.o \
+		   $(BUILD_DIR)/gdt.o \
+		   $(BUILD_DIR)/paging.o \
 		   $(BUILD_DIR)/power.o \
 		   $(BUILD_DIR)/vfs.o \
 		   $(BUILD_DIR)/devicefs.o \
@@ -241,13 +250,13 @@ $(ISO_IMG): $(DISK_IMG)
 iso: $(ISO_IMG)
 
 run-qemu: $(DISK_IMG)
-	qemu-system-i386 -drive format=raw,file=$(DISK_IMG)
+	$(QEMU) -drive format=raw,file=$(DISK_IMG)
 
 run-qemu-test: $(DISK_IMG)
-	/c/Program\ Files/qemu/qemu-system-i386.exe -drive format=raw,file=$(DISK_IMG)
+	$(QEMU) -drive format=raw,file=$(DISK_IMG)
 
 run-debug: $(DISK_IMG)
-	qemu-system-i386 -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
+	$(QEMU) -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
 
 clean:
 	rm -rf $(BUILD_DIR)

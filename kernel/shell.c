@@ -26,6 +26,7 @@
 #include "icmp.h"
 #include "pic.h"
 #include "security.h"
+#include "user/inputd.h"
 #include "../gui/desktop.h"
 #include "../gui/graphics.h"
 #include "../gui/compositor.h"
@@ -1159,6 +1160,7 @@ static void command_help(void)
     vga_write_line("  mod    - module control (list/load/unload .kmd)");
     vga_write_line("  pmdcheck <file.pmd> - validate a static ELF32 application image");
     vga_write_line("  run <file.pmd> - validate an image; execution is unavailable");
+    vga_write_line("  mouse [sensitivity <1-8>] - tune mouse movement");
     vga_write_line("  net    - networking utilities");
     vga_write_line("  gfx    - draw compositor demo");
     vga_write_line("  gui    - inspect GUI state or redraw");
@@ -3229,6 +3231,40 @@ static void command_gfx(void)
         vga_write_line("Graphics demo failed.");
 }
 
+static void command_mouse(const char *args)
+{
+    const char *setting = skip_spaces(args ? args : "");
+    char value[24];
+
+    if (*setting == '\0')
+    {
+        vga_write("Mouse sensitivity: ");
+        write_u64((uint64_t)inputd_mouse_sensitivity_get(), value);
+        vga_write_line(value);
+        return;
+    }
+
+    if (!shell_str_starts_with(setting, "sensitivity") ||
+        (setting[11] != '\0' && setting[11] != ' ' && setting[11] != '\t'))
+    {
+        vga_write_line("Usage: mouse [sensitivity <1-8>]");
+        return;
+    }
+
+    const char *number = skip_spaces(setting + 11);
+    int sensitivity;
+    if (!parse_positive_int(number, &sensitivity) ||
+        inputd_mouse_sensitivity_set(sensitivity) < 0)
+    {
+        vga_write_line("Mouse sensitivity must be an integer from 1 to 8.");
+        return;
+    }
+
+    vga_write("Mouse sensitivity set to ");
+    write_u64((uint64_t)sensitivity, value);
+    vga_write_line(value);
+}
+
 static void command_gui(const char *args)
 {
     const char *command = skip_spaces(args ? args : "");
@@ -4082,6 +4118,14 @@ static void shell_execute(char *line)
     else if (shell_str_equals(cursor, "gfx"))
     {
         command_gfx();
+    }
+    else if (shell_str_equals(cursor, "mouse"))
+    {
+        command_mouse("");
+    }
+    else if (shell_str_starts_with(cursor, "mouse "))
+    {
+        command_mouse(cursor + 5);
     }
     else if (shell_str_equals(cursor, "gui") || shell_str_starts_with(cursor, "gui "))
     {

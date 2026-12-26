@@ -8,6 +8,7 @@
 #include "security_types.h"
 #include "spinlock.h"
 #include "ipc_types.h"
+#include "paging.h"
 
 #define MAX_PROCS       CONFIG_MAX_PROCS
 #define PROC_STACK_SIZE CONFIG_PROC_STACK_SIZE
@@ -109,6 +110,7 @@ struct process
     uint8_t ipc_cap_count;
     struct ipc_share_link ipc_shares[CONFIG_IPC_MAX_SHARED_PER_PROC];
     uint8_t ipc_share_count;
+    struct paging_address_space address_space;
     uid_t owner_uid;
     gid_t owner_gid;
     uint32_t owner_permissions;

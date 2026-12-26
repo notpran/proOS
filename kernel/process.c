@@ -6,6 +6,7 @@
 #include "klog.h"
 #include "pit.h"
 #include "debug.h"
+#include "gdt.h"
 #include "../gui/window.h"
 
 
@@ -1026,6 +1027,8 @@ void process_schedule(void)
 		current_process = next;
 		next->state = PROC_RUNNING;
 		scheduler_arm_timeslice(next);
+		paging_switch(&next->address_space);
+		gdt_set_kernel_stack((uint32_t)(uintptr_t)(next->stack + next->stack_size));
 
 		/* Park with interrupts disabled so no timer tick can land between
 		 * the ownership flag and the switch; the thread re-enables them via

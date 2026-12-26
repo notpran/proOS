@@ -35,12 +35,49 @@ static int history_position = -1;
 static size_t scroll_lines;
 
 static void terminal_render(gui_window_t *window);
+static void terminal_output_char(char value);
 
 static void terminal_output_clear(void)
 {
     output_length = 0;
     output[0] = '\0';
     scroll_lines = 0;
+}
+
+void terminal_clear(void)
+{
+    terminal_output_clear();
+    if (terminal_window && terminal_window->id != 0)
+        terminal_render(terminal_window);
+}
+
+int terminal_write(const char *text, size_t length)
+{
+    if (!text || length == 0)
+        return 0;
+    for (size_t i = 0; i < length; ++i)
+        terminal_output_char(text[i]);
+    if (terminal_window && terminal_window->id != 0)
+        terminal_render(terminal_window);
+    return (int)length;
+}
+
+size_t terminal_read(char *buffer, size_t length)
+{
+    if (!buffer || length == 0 || input_length == 0)
+        return 0;
+    size_t to_copy = input_length < length ? input_length : length;
+    for (size_t i = 0; i < to_copy; ++i)
+        buffer[i] = input[i];
+    input_length -= to_copy;
+    if (input_length > 0)
+    {
+        for (size_t i = 0; i < input_length; ++i)
+            input[i] = input[i + to_copy];
+    }
+    input[input_length] = '\0';
+    history_position = -1;
+    return to_copy;
 }
 
 static void terminal_output_char(char value)
@@ -257,6 +294,15 @@ static void terminal_submit(void)
     input[0] = '\0';
     history_position = -1;
     gui_ui_request_redraw(terminal_window);
+
+    /* Built-in "clear" command: wipe the terminal screen. */
+    if (length == 5 && command[0] == 'c' && command[1] == 'l' &&
+        command[2] == 'e' && command[3] == 'a' && command[4] == 'r')
+    {
+        terminal_clear();
+        return;
+    }
+
     vga_set_text_sink(terminal_sink_char, terminal_sink_clear);
     shell_execute_line(command);
     vga_set_text_sink(NULL, NULL);
