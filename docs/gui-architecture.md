@@ -73,7 +73,7 @@ Pointer policy:
 5. Mouse release commits a bounded resize and clears drag/resize state.
 6. Destroyed windows are detected and removed from compositor interaction pointers before later events.
 
-Keyboard events are routed to the focused visible, non-minimized window. Hidden, minimized, and destroyed windows cannot receive dispatch. Existing arrow-key movement and title-bar drag/resize behavior are retained for the demo windows.
+Keyboard events are routed to the focused visible, non-minimized window. Hidden, minimized, and destroyed windows cannot receive dispatch. Arrow-key movement and title-bar drag/resize behavior are available to application windows.
 
 ## Input path
 

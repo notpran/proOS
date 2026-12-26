@@ -1,18 +1,72 @@
 BUILD_DIR := build
 NASM := nasm
-CROSS_PREFIX := /c/devtools/i686-elf-tools-windows/bin/
 TARGET := i686-elf
-CC := clang
-AS := $(CROSS_PREFIX)i686-elf-as.exe
-LD := i686-elf-ld
-OBJCOPY := i686-elf-objcopy
-HOST_CC := clang
 
-CFLAGS := --target=$(TARGET) -B$(CROSS_PREFIX) -ffreestanding -fno-stack-protector -fno-builtin -mno-sse -mno-sse2 -msoft-float -Wall -Iinclude -Wextra -std=gnu99 -m32 -I kernel -I gui
+# Detect operating system so the same Makefile works on Windows and Linux.
+UNAME_S := $(shell uname -s 2>/dev/null || echo Unknown)
+ifeq ($(findstring MINGW,$(UNAME_S)),MINGW)
+    OS := Windows
+endif
+ifeq ($(findstring MSYS,$(UNAME_S)),MSYS)
+    OS := Windows
+endif
+ifeq ($(findstring CYGWIN,$(UNAME_S)),CYGWIN)
+    OS := Windows
+endif
+ifeq ($(UNAME_S),Linux)
+    OS := Linux
+endif
+ifeq ($(OS),)
+    OS := $(UNAME_S)
+endif
+
+ifeq ($(OS),Windows)
+    QEMU ?= /c/Program\ Files/qemu/qemu-system-i386.exe
+else
+    QEMU ?= qemu-system-i386
+endif
+
+QEMU_RUN_ENV :=
+QEMU_VIDEO_FLAGS :=
+ifeq ($(OS),Linux)
+    QEMU_RUN_ENV := GDK_BACKEND=x11
+    QEMU_VIDEO_FLAGS := -vga qxl
+endif
+
+# Executable extension for host tools.
+ifeq ($(OS),Windows)
+    EXEEXT := .exe
+else
+    EXEEXT :=
+endif
+
+# Toolchain configuration per operating system.
+# Override any of these from the environment if your paths differ.
+ifeq ($(OS),Windows)
+    CROSS_PREFIX := /c/devtools/i686-elf-tools-windows/bin/
+    CC := $(CROSS_PREFIX)clang$(EXEEXT)
+    CXX := $(CROSS_PREFIX)clang++$(EXEEXT)
+    AS := $(CROSS_PREFIX)i686-elf-as$(EXEEXT)
+    LD := $(CROSS_PREFIX)i686-elf-ld$(EXEEXT)
+    OBJCOPY := $(CROSS_PREFIX)i686-elf-objcopy$(EXEEXT)
+    HOST_CC := clang$(EXEEXT)
+    export PATH := /c/i386-elf-binutils:$(PATH)
+else
+    CROSS_PREFIX :=
+    CC := clang --target=$(TARGET)
+    CXX := clang++ --target=$(TARGET)
+    AS := as
+    LD := ld -m elf_i386
+    OBJCOPY := objcopy
+    HOST_CC := clang
+endif
+
+CFLAGS := --target=$(TARGET) $(if $(CROSS_PREFIX),-B$(CROSS_PREFIX)) -ffreestanding -fno-stack-protector -fno-builtin -mno-sse -mno-sse2 -msoft-float -Wall -Iinclude -Wextra -std=gnu99 -m32 -I kernel -I gui
+CXXFLAGS := --target=$(TARGET) $(if $(CROSS_PREFIX),-B$(CROSS_PREFIX)) -ffreestanding -fno-stack-protector -fno-builtin -fno-exceptions -fno-rtti -fno-threadsafe-statics -mno-sse -mno-sse2 -msoft-float -Wall -Iinclude -Wextra -std=gnu++17 -m32 -I kernel -I gui
 ASM_CPP_FLAGS := --target=$(TARGET) -m32 -x assembler-with-cpp -Iinclude -I kernel -I gui
 ASFLAGS := --32
 MODULE_CFLAGS := $(CFLAGS) -DMODULE_BUILD
-LDFLAGS := -nostdlib -Iinclude -m elf_i386 -T kernel/link.ld
+LDFLAGS := -nostdlib -Iinclude $(if $(CROSS_PREFIX),-m elf_i386) -T kernel/link.ld
 
 .DEFAULT_GOAL := all
 
@@ -22,7 +76,7 @@ KERNEL_ELF := $(BUILD_DIR)/kernel.elf
 KERNEL_BIN := $(BUILD_DIR)/kernel.bin
 DISK_IMG := $(BUILD_DIR)/proos.img
 ISO_IMG := $(BUILD_DIR)/proos.iso
-FAT16_IMG_TOOL := $(BUILD_DIR)/fat16_image.exe
+FAT16_IMG_TOOL := $(BUILD_DIR)/fat16_image$(EXEEXT)
 FAT16_IMG := $(BUILD_DIR)/fat16.img
 FAT16_SECTORS := 128
 STAGE2_SECTORS := 4
@@ -41,6 +95,8 @@ EMBEDDED_FONT_END := _binary_$(EMBEDDED_FONT_SYMBOL_BASE)_end
 
 KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/context.o \
+		   $(BUILD_DIR)/gdt_flush.o \
+		   $(BUILD_DIR)/user_mode.o \
 		   $(BUILD_DIR)/isr.o \
 		   $(BUILD_DIR)/irq.o \
 		   $(BUILD_DIR)/syscall_entry.o \
@@ -57,6 +113,8 @@ KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/debug.o \
 		   $(BUILD_DIR)/vga.o \
 		   $(BUILD_DIR)/memory.o \
+		   $(BUILD_DIR)/gdt.o \
+		   $(BUILD_DIR)/paging.o \
 		   $(BUILD_DIR)/power.o \
 		   $(BUILD_DIR)/vfs.o \
 		   $(BUILD_DIR)/devicefs.o \
@@ -65,6 +123,7 @@ KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/fatfs.o \
 		   $(BUILD_DIR)/fat16.o \
 		   $(BUILD_DIR)/pmd.o \
+		   $(BUILD_DIR)/pmd_package.o \
 		   $(BUILD_DIR)/shell.o \
 		   $(BUILD_DIR)/ramfs.o \
 		   $(BUILD_DIR)/devmgr.o \
@@ -90,6 +149,7 @@ KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/user/fsd.o \
 		   $(BUILD_DIR)/user/netd.o \
 		   $(BUILD_DIR)/user/inputd.o \
+		   $(BUILD_DIR)/input_module.o \
 		   $(BUILD_DIR)/user/gui.o \
 		   $(BUILD_DIR)/string.o \
 		   $(BUILD_DIR)/module.o \
@@ -160,9 +220,16 @@ $(BUILD_DIR)/%.o: kernel/%.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/input_module.o: modules/input_module.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/gui/%.o: gui/%.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/gui/%.o: gui/%.cpp | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/modules:
 	@mkdir -p $(BUILD_DIR)/modules
@@ -183,9 +250,17 @@ $(KERNEL_BIN): $(KERNEL_ELF) | $(BUILD_DIR)
 	$(OBJCOPY) -O binary $< $@
 
 $(FAT16_IMG_TOOL): kernel/fat16_image.c | $(BUILD_DIR)
-	$(HOST_CC) -DFAT16_IMAGE_STANDALONE -I /ucrt64/include/c++/v1/ -o $@ $<
+	$(HOST_CC) -DFAT16_IMAGE_STANDALONE -o $@ $<
 
-$(FAT16_IMG): $(FAT16_IMG_TOOL) $(DISK_MODULE_MODS) | $(BUILD_DIR)
+# Native PMD sample app (apps/hello.c), embedded in the FAT image inside the
+# HELLO.PMD bundle directory.
+$(BUILD_DIR)/hello.pmd: apps/hello.c apps/runtime.c apps/start.S apps/linker.ld apps/sdk/proos.h | $(BUILD_DIR)
+	$(CC) -x assembler-with-cpp -c apps/start.S -o $(BUILD_DIR)/apps_start.o
+	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
+	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/hello.c -o $(BUILD_DIR)/apps_hello.o
+	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_hello.o -o $@
+
+$(FAT16_IMG): $(FAT16_IMG_TOOL) $(DISK_MODULE_MODS) $(BUILD_DIR)/hello.pmd | $(BUILD_DIR)
 	$< $@
 
 $(DISK_IMG): $(STAGE1) $(STAGE2) $(KERNEL_BIN) $(FAT16_IMG) | $(BUILD_DIR)
@@ -203,13 +278,13 @@ $(ISO_IMG): $(DISK_IMG)
 iso: $(ISO_IMG)
 
 run-qemu: $(DISK_IMG)
-	qemu-system-i386 -drive format=raw,file=$(DISK_IMG)
+	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG)
 
 run-qemu-test: $(DISK_IMG)
-	/c/Program\ Files/qemu/qemu-system-i386.exe -drive format=raw,file=$(DISK_IMG)
+	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG)
 
 run-debug: $(DISK_IMG)
-	qemu-system-i386 -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
+	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
 
 clean:
 	rm -rf $(BUILD_DIR)

@@ -8,9 +8,13 @@ The virtual filesystem boots with several mount points:
 
 - `/System`, `/Users`, `/Apps`, `/Temp`, and `/Volumes` are RAMFS volumes.
 - `/Devices` is served by the device filesystem and exposes hardware aliases.
-- `/Volumes/Disk0` (and optional `DiskN` clones) are FAT-backed mounts taken from the boot media.
+- `/Volumes/Disk0` is the boot FAT image; optional additional FAT mounts are in-memory copies of that image.
 
 The root directory remains a RAMFS shim that routes lookups into whichever mount owns the requested path prefix.
+The VFS mount table supports multiple mounts, but this does not mean every
+partition discovered by the block-device layer is mounted as a filesystem.
+`volmgr` currently inventories partition devices; arbitrary partition-backed
+FAT mounts are not implemented.
 
 ## RAMFS Behavior
 
@@ -18,15 +22,15 @@ RAMFS provides volatile storage. Key characteristics:
 
 - Nested directories are supported, and directory removal cascades to children.
 - Paths are normalized, so repeated slashes or `..` segments are collapsed before lookup.
-- Because content resides in memory, everything under the RAMFS mounts disappears after a reboot unless an alias forwards the path into a persistent volume.
+- Each RAMFS volume has fixed file-count and per-file capacity limits. Because content resides in memory, everything under RAMFS mounts disappears after a reboot unless an alias forwards the path into a persistent volume.
 
 ## FAT Volumes and Aliases
 
-During boot the kernel mounts the FAT boot image under `/Volumes/Disk0`, seeds the directory tree `/Volumes/Disk0/Users/pran/Documents`, and registers a VFS alias that maps `/Users` onto `/Volumes/Disk0/Users`.
+During boot the kernel mounts the FAT boot image under `/Volumes/Disk0`, seeds the directory tree `/Volumes/Disk0/Users/pran/Documents`, and attempts to register a VFS alias that maps `/Users` onto `/Volumes/Disk0/Users`.
 
 Alias properties:
 
-- Every VFS call (open/read/write/list/mkdir/remove) resolves through the alias table before mount dispatch.
+- VFS path operations resolve aliases before mount dispatch.
 - Shell commands automatically benefit from alias resolution, so working under `/Users/pran` transparently targets the FAT volume.
 - If an alias fails to register, `/Users` falls back to the volatile RAMFS; `whereami` exposes which mount is backing the current directory.
 
@@ -38,16 +42,16 @@ Alias properties:
 | `tree [path]` | Recursively prints a directory tree with depth limiting to avoid runaway traversal. |
 | `cd [path]` | Changes the working directory; resolving empty input echoes the current path. |
 | `whereami` | Reports the mount backing the current directory and the resolved path inside that mount. |
-| `volumes` | Dumps volume manager records (Disk identifiers and mount destinations). |
-| `mount` | Lists all known VFS mount points, including RAMFS volumes and FAT mounts. |
-| `cat <file>` | Streams file contents using the descriptor-based VFS API. |
+| `volumes` | Lists partition devices known to the volume manager; these are not necessarily mounted filesystems. |
+| `mount` | Lists VFS mount points, including RAMFS volumes and mounted FAT images. |
+| `cat <file>` | Reads and prints a file through VFS; the current path reader is bounded and does not support generic offset-based streaming. |
 | `touch <path>` | Creates or updates files; refuses to touch directories. |
 | `mkdir <path>` | Creates directories at any depth; validates parent directories. |
 | `rm <path>` | Removes files or directory trees recursively (use with care). |
 
 ## Working with Persistence
 
-1. Confirm mounts: run `volumes` and `mount` to ensure `/Users` resolves to `Disk0` via the alias.
+1. Confirm mounts: run `mount` and `whereami` to check whether `/Users` resolves to `Disk0`; `volumes` lists partition inventory rather than filesystem mount status.
 2. Create data: `echo "Hello" > /Users/pran/Documents/demo.txt`.
 3. Verify write: `cat /Users/pran/Documents/demo.txt`.
 4. Reboot with `reboot` and repeat the `cat` command. If the file vanished, the emulator may be using a snapshot or read-only disk.

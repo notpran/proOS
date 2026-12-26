@@ -44,7 +44,7 @@ static int32_t sys_legacy_kbd_poll(struct syscall_envelope *message)
     if (!message || message->argc < 1)
         return -1;
     event = (struct legacy_keyboard_event *)(uintptr_t)message->args[0];
-    if (syscall_validate_user_buffer(event, sizeof(*event)) < 0)
+    if (!syscall_validate_user_buffer_write(event, sizeof(*event)))
         return -1;
 
     /* The ring is filled by the IRQ handler. If interrupts are starved the
@@ -240,6 +240,12 @@ static void keyboard_handle_scancode(uint8_t scancode)
 static void keyboard_irq_handler(struct regs *frame)
 {
     (void)frame;
+
+    /* The 8042 output buffer is shared with the auxiliary (mouse) device.
+     * Bit 5 tags a mouse byte; leave it for the IRQ12 mouse path so the
+     * keyboard handler never decodes mouse data as a scancode. */
+    if ((inb(0x64) & 0x20u) != 0u)
+        return;
 
     uint8_t scancode = inb(KB_DATA_PORT);
     keyboard_handle_scancode(scancode);

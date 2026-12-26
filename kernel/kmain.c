@@ -7,6 +7,8 @@
 #include "proc.h"
 #include "syscall.h"
 #include "memory.h"
+#include "gdt.h"
+#include "paging.h"
 #include "vbe.h"
 #include "keyboard.h"
 #include "fat16.h"
@@ -253,6 +255,7 @@ static void init_extra_fat_disks(const struct boot_info *info)
 void kmain(void)
 {
     memory_init();
+    gdt_init();
     blockdev_init();
     partition_init();
 
@@ -267,6 +270,10 @@ void kmain(void)
     vga_clear();
     service_system_init();
     klog_init();
+    if (paging_init() == 0)
+        klog_info("kernel: identity paging enabled");
+    else
+        klog_error("kernel: paging initialization failed");
     klog_info("kernel: video initialized");
     if (!vbe_available())
         klog_warn("kernel: framebuffer unavailable or overlaps reserved memory; CLI fallback enabled");

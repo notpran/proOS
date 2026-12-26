@@ -231,6 +231,15 @@ void isr_handler(struct regs *frame)
             return;
         }
 
+        struct process *faulted = process_current();
+        if ((frame->cs & 3u) == 3u &&
+            faulted && faulted->native_user_mode)
+        {
+            vga_write_line("Native application fault; terminating process.");
+            process_exit(-1 - (int)int_no);
+            return;
+        }
+
         vga_set_color(0xC, 0x0);
         vga_write_line("CPU exception!");
         if (int_no < 32)

@@ -9,7 +9,7 @@
 
 #define USER_SCHED_POLICY_FAIR 0u
 #define USER_SCHED_POLICY_DEADLINE 1u
-#define SYS_KBD_POLL (SYS_DYNAMIC_BASE + 2u)
+#define SYS_KBD_POLL (SYS_DYNAMIC_BASE + 0u)
 #define SYS_MOUSE_POLL (SYS_DYNAMIC_BASE + 1u)
 
 struct user_keyboard_event
@@ -27,6 +27,7 @@ struct user_mouse_event
     int32_t dy;
     int32_t wheel;
     uint32_t buttons;
+    uint32_t device_id;
 };
 
 static inline int32_t sys_call(uint32_t number, uint32_t argc, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3)

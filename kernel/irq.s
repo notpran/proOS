@@ -44,6 +44,7 @@ irq_common_stub:
     mov %ax, %es
     mov %ax, %fs
     mov %ax, %gs
+    cld
 
     mov %esp, %eax
     pushl %eax

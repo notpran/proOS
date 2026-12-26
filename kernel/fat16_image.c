@@ -47,8 +47,8 @@ static void put_le32(uint8_t *buffer, size_t offset, uint32_t value)
 static uint32_t build_test_pmd(uint8_t *buffer, size_t capacity)
 {
     static const uint8_t code[] = {
-        0xB8, 0x00, 0x10, 0x40, 0x00, 0xCD, 0x80,
-        0xB8, 0x20, 0x10, 0x40, 0x00, 0xCD, 0x80,
+        0xB8, 0x00, 0x10, 0x00, 0x40, 0xCD, 0x80,
+        0xB8, 0x20, 0x10, 0x00, 0x40, 0xCD, 0x80,
         0xF4, 0xEB, 0xFD
     };
     static const uint8_t message[] = "Hello from the FAT16 .pmd test app.\n";
@@ -70,7 +70,7 @@ static uint32_t build_test_pmd(uint8_t *buffer, size_t capacity)
     put_le16(buffer, 16, 2);
     put_le16(buffer, 18, 3);
     put_le32(buffer, 20, 1);
-    put_le32(buffer, 24, 0x00400000u);
+    put_le32(buffer, 24, 0x40000000u);
     put_le32(buffer, 28, program_header_offset);
     put_le16(buffer, 40, 52);
     put_le16(buffer, 42, 32);
@@ -78,8 +78,8 @@ static uint32_t build_test_pmd(uint8_t *buffer, size_t capacity)
 
     put_le32(buffer, program_header_offset, 1);
     put_le32(buffer, program_header_offset + 4, TEST_PMD_CODE_OFFSET);
-    put_le32(buffer, program_header_offset + 8, 0x00400000u);
-    put_le32(buffer, program_header_offset + 12, 0x00400000u);
+    put_le32(buffer, program_header_offset + 8, 0x40000000u);
+    put_le32(buffer, program_header_offset + 12, 0x40000000u);
     put_le32(buffer, program_header_offset + 16, sizeof(code));
     put_le32(buffer, program_header_offset + 20, sizeof(code));
     put_le32(buffer, program_header_offset + 24, 5);
@@ -88,8 +88,8 @@ static uint32_t build_test_pmd(uint8_t *buffer, size_t capacity)
     program_header_offset += 32;
     put_le32(buffer, program_header_offset, 1);
     put_le32(buffer, program_header_offset + 4, TEST_PMD_DATA_OFFSET);
-    put_le32(buffer, program_header_offset + 8, 0x00401000u);
-    put_le32(buffer, program_header_offset + 12, 0x00401000u);
+    put_le32(buffer, program_header_offset + 8, 0x40001000u);
+    put_le32(buffer, program_header_offset + 12, 0x40001000u);
     put_le32(buffer, program_header_offset + 16, data_size);
     put_le32(buffer, program_header_offset + 20, data_size);
     put_le32(buffer, program_header_offset + 24, 6);
@@ -98,7 +98,7 @@ static uint32_t build_test_pmd(uint8_t *buffer, size_t capacity)
     memcpy(buffer + TEST_PMD_CODE_OFFSET, code, sizeof(code));
     put_le32(buffer, TEST_PMD_DATA_OFFSET, 0);
     put_le32(buffer, TEST_PMD_DATA_OFFSET + 4, 2);
-    put_le32(buffer, TEST_PMD_DATA_OFFSET + 8, 0x00401030u);
+    put_le32(buffer, TEST_PMD_DATA_OFFSET + 8, 0x40001030u);
     put_le32(buffer, TEST_PMD_DATA_OFFSET + 12, sizeof(message) - 1u);
     put_le32(buffer, TEST_PMD_DATA_OFFSET + 32, 5);
     put_le32(buffer, TEST_PMD_DATA_OFFSET + 36, 1);
@@ -231,6 +231,108 @@ static void append_file(const char name[11], const uint8_t *data, uint32_t size)
     ++root_entries_used;
 }
 
+static uint16_t store_clusters(const uint8_t *data, uint32_t size)
+{
+    uint32_t clusters_needed = (size + cluster_bytes - 1) / cluster_bytes;
+    uint16_t start_cluster;
+    uint16_t cluster;
+    uint32_t remaining = size;
+    uint8_t *dst;
+
+    if (clusters_needed == 0)
+        return 0;
+    if ((uint32_t)(next_cluster - 2) + clusters_needed > max_clusters)
+        return 0;
+    start_cluster = next_cluster;
+    cluster = start_cluster;
+    dst = data_area + (size_t)(cluster - 2u) * cluster_bytes;
+    while (clusters_needed-- > 0)
+    {
+        uint32_t to_copy = remaining < cluster_bytes ? remaining : cluster_bytes;
+        if (data && to_copy > 0)
+            memcpy(dst, data, to_copy);
+        if (to_copy < cluster_bytes)
+            memset(dst + to_copy, 0, cluster_bytes - to_copy);
+        data = data ? data + to_copy : data;
+        remaining -= to_copy;
+        set_fat_entry(cluster, remaining > 0 ? (uint16_t)(cluster + 1) : 0xFFFF);
+        ++cluster;
+        dst += cluster_bytes;
+    }
+    next_cluster = cluster;
+    return start_cluster;
+}
+
+static void write_entry(uint8_t *area, int index, const char name[11], uint8_t attr,
+                        uint16_t cluster, uint32_t size)
+{
+    uint8_t *entry = area + (size_t)index * 32u;
+    memset(entry, 0, 32);
+    memcpy(entry, name, 11);
+    entry[11] = attr;
+    entry[26] = (uint8_t)(cluster & 0xFF);
+    entry[27] = (uint8_t)(cluster >> 8);
+    entry[28] = (uint8_t)(size & 0xFF);
+    entry[29] = (uint8_t)((size >> 8) & 0xFF);
+    entry[30] = (uint8_t)((size >> 16) & 0xFF);
+    entry[31] = (uint8_t)((size >> 24) & 0xFF);
+}
+
+/* Create a subdirectory in the root or in dir_cluster; returns its cluster. */
+static uint16_t make_subdir(uint16_t parent_cluster, const char name[11])
+{
+    static const char dot[11] = {'.', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
+    static const char dotdot[11] = {'.', '.', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
+    uint16_t cluster = store_clusters(NULL, cluster_bytes);
+    uint8_t *dir_area;
+    uint8_t *parent_area;
+    int slot;
+
+    if (cluster == 0)
+        return 0;
+    dir_area = data_area + (size_t)(cluster - 2u) * cluster_bytes;
+    write_entry(dir_area, 0, dot, 0x10, cluster, 0);
+    write_entry(dir_area, 1, dotdot, 0x10, parent_cluster, 0);
+
+    if (parent_cluster == 0)
+    {
+        if (root_entries_used >= ROOT_ENTRIES)
+            return 0;
+        write_entry(root_area, root_entries_used, name, 0x10, cluster, 0);
+        ++root_entries_used;
+        return cluster;
+    }
+    parent_area = data_area + (size_t)(parent_cluster - 2u) * cluster_bytes;
+    for (slot = 0; slot < (int)(cluster_bytes / 32u); ++slot)
+    {
+        if (parent_area[(size_t)slot * 32u] == 0)
+        {
+            write_entry(parent_area, slot, name, 0x10, cluster, 0);
+            return cluster;
+        }
+    }
+    return 0;
+}
+
+static void append_file_in_dir(uint16_t dir_cluster, const char name[11],
+                               const uint8_t *data, uint32_t size)
+{
+    uint8_t *dir_area;
+    int slot;
+    if (dir_cluster < 2 || !data)
+        return;
+    dir_area = data_area + (size_t)(dir_cluster - 2u) * cluster_bytes;
+    for (slot = 0; slot < (int)(cluster_bytes / 32u); ++slot)
+    {
+        if (dir_area[(size_t)slot * 32u] == 0)
+        {
+            write_entry(dir_area, slot, name, 0x20,
+                        store_clusters(data, size), size);
+            return;
+        }
+    }
+}
+
 static uint8_t *load_file(const char *path, uint32_t *size_out)
 {
     if (size_out)
@@ -341,7 +443,6 @@ static void build_image(void)
     static const char readme_text[] = "Hello from proOS FAT16!\n";
     append_file(readme_name, (const uint8_t *)readme_text, (uint32_t)strlen(readme_text));
 
-    static const char pmd_name[11] = {'H','E','L','L','O',' ',' ',' ','P','M','D'};
     uint32_t pmd_size = 0;
     uint8_t *pmd_data = load_file("build/hello.pmd", &pmd_size);
     uint8_t test_pmd[TEST_PMD_IMAGE_CAPACITY];
@@ -350,16 +451,6 @@ static void build_image(void)
         pmd_size = build_test_pmd(test_pmd, sizeof(test_pmd));
         pmd_data = test_pmd;
     }
-    if (pmd_data && pmd_size > 0)
-    {
-        append_file(pmd_name, pmd_data, pmd_size);
-        printf("[fat16_image] embedded HELLO.PMD (%u bytes)%s\n",
-               (unsigned)pmd_size,
-               pmd_data == test_pmd ? " [built-in ELF test image]" : "");
-        if (pmd_data != test_pmd)
-            free(pmd_data);
-    }
-
     uint32_t font_size = 0;
     int font_is_bdf = 0;
     uint8_t *font_data = load_font_file(&font_size, &font_is_bdf);
@@ -381,6 +472,44 @@ static void build_image(void)
         printf("[fat16_image] embedded build/modules/stub.kmd (%u bytes)\n", (unsigned)stub_size);
         free(stub_data);
     }
+
+    /* Sample installable bundle: HELLO.PMD/ on the boot volume root. Install
+     * it in the shell with: pkg install /Volumes/Disk0/HELLO.PMD */
+    {
+        static const char bundle_name[11] = {'H','E','L','L','O',' ',' ',' ','P','M','D'};
+        static const char bin_name[11] = {'B','I','N',' ',' ',' ',' ',' ',' ',' ',' '};
+        static const char assets_name[11] = {'A','S','S','E','T','S',' ',' ',' ',' ',' '};
+        static const char manifest_name[11] = {'M','A','N','I','F','E','S','T','I','N','I'};
+        static const char hello_elf_name[11] = {'H','E','L','L','O',' ',' ',' ','E','L','F'};
+        static const char icon_name[11] = {'I','C','O','N',' ',' ',' ',' ','B','M','P'};
+        static const char manifest_text[] =
+            "format=1\n"
+            "id=hello\n"
+            "name=Hello\n"
+            "version=0.1.0\n"
+            "entry=BIN/HELLO.ELF\n"
+            "icon=ASSETS/ICON.BMP\n";
+        uint16_t bundle = make_subdir(0, bundle_name);
+        uint16_t bin_dir = bundle ? make_subdir(bundle, bin_name) : 0;
+        uint16_t assets_dir = bundle ? make_subdir(bundle, assets_name) : 0;
+
+        if (bundle)
+            append_file_in_dir(bundle, manifest_name,
+                               (const uint8_t *)manifest_text,
+                               (uint32_t)strlen(manifest_text));
+        if (bin_dir && pmd_data && pmd_size > 0)
+            append_file_in_dir(bin_dir, hello_elf_name, pmd_data, pmd_size);
+        {
+            uint32_t icon_size = 0;
+            uint8_t *icon_data = load_file("assets/hello-icon.bmp", &icon_size);
+            if (assets_dir && icon_data && icon_size > 0)
+                append_file_in_dir(assets_dir, icon_name, icon_data, icon_size);
+            free(icon_data);
+        }
+        printf("[fat16_image] embedded HELLO.PMD bundle (install: pkg install /Volumes/Disk0/HELLO.PMD)\n");
+    }
+    if (pmd_data != test_pmd)
+        free(pmd_data);
 }
 
 #ifndef FAT16_IMAGE_STANDALONE

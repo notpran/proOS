@@ -3,6 +3,7 @@
 #include "blockdev.h"
 #include "devmgr.h"
 #include "klog.h"
+#include "terminal.h"
 #include "volmgr.h"
 #include "vfs.h"
 
@@ -17,7 +18,8 @@ enum devicefs_kind
     DEVICEFS_KEYBOARD = 1,
     DEVICEFS_MOUSE,
     DEVICEFS_DISK0,
-    DEVICEFS_NULL
+    DEVICEFS_NULL,
+    DEVICEFS_TTY
 };
 
 struct devicefs_alias
@@ -30,7 +32,8 @@ static const struct devicefs_alias alias_table[] = {
     { "Keyboard", DEVICEFS_KEYBOARD },
     { "Mouse", DEVICEFS_MOUSE },
     { "Disk0", DEVICEFS_DISK0 },
-    { "Null", DEVICEFS_NULL }
+    { "Null", DEVICEFS_NULL },
+    { "Tty0", DEVICEFS_TTY }
 };
 
 struct devicefs_data_entry
@@ -303,6 +306,14 @@ static int read_alias(enum devicefs_kind kind, char *buffer, size_t buffer_size)
         return 0;
     }
 
+    if (kind == DEVICEFS_TTY)
+    {
+        size_t out = terminal_read(buffer, buffer_size);
+        if (out > 0 && out < buffer_size)
+            buffer[out] = '\0';
+        return (int)out;
+    }
+
     return -1;
 }
 
@@ -310,6 +321,10 @@ static int write_alias(enum devicefs_kind kind, const void *data, size_t length)
 {
     if (kind == DEVICEFS_NULL)
         return (int)length;
+
+    if (kind == DEVICEFS_TTY)
+        return terminal_write((const char *)data, length);
+
     (void)data;
     (void)length;
     return -1;

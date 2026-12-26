@@ -174,22 +174,14 @@ static int32_t sys_kbd_poll(struct syscall_envelope *message)
     };
 
     struct ps2kbd_user_event *user_event = (struct ps2kbd_user_event *)(uintptr_t)user_addr;
-    if (syscall_validate_user_buffer(user_event, sizeof(*user_event)) < 0)
-    {
-        message->result = -1;
-        message->status = 1;
+    if (!syscall_validate_user_buffer_write(user_event, sizeof(*user_event)))
         return -1;
-    }
 
     process_pending_events();
 
     struct key_fifo_entry entry;
     if (!fifo_pop(&entry))
-    {
-        message->result = 0;
-        message->status = 0;
         return 0;
-    }
 
     user_event->timestamp = entry.timestamp;
     user_event->payload = entry.payload;
@@ -198,9 +190,7 @@ static int32_t sys_kbd_poll(struct syscall_envelope *message)
     user_event->reserved[1] = 0;
     user_event->reserved[2] = 0;
 
-    message->result = 1;
-    message->status = 0;
-    return 0;
+    return 1;
 }
 
 static size_t local_strlen(const char *s)

@@ -69,6 +69,23 @@ void *kalloc_zero(size_t size)
     return ptr;
 }
 
+void *kalloc_aligned(size_t size, size_t alignment)
+{
+    if (size == 0 || alignment < sizeof(void *) ||
+        (alignment & (alignment - 1u)) != 0 ||
+        size > (size_t)-1 - alignment - sizeof(void *))
+        return NULL;
+
+    void *base = kalloc(size + alignment - 1u + sizeof(void *));
+    if (!base)
+        return NULL;
+
+    uintptr_t start = (uintptr_t)base + sizeof(void *);
+    uintptr_t aligned = (start + alignment - 1u) & ~((uintptr_t)alignment - 1u);
+    ((void **)aligned)[-1] = base;
+    return (void *)aligned;
+}
+
 void kfree(void *ptr)
 {
     struct free_block *block;
@@ -79,6 +96,12 @@ void kfree(void *ptr)
     block = (struct free_block *)((uint8_t *)ptr - sizeof(*block));
     block->next = free_list;
     free_list = block;
+}
+
+void kfree_aligned(void *ptr)
+{
+    if (ptr)
+        kfree(((void **)ptr)[-1]);
 }
 
 size_t memory_total_bytes(void)

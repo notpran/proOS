@@ -6,6 +6,9 @@
 #include "klog.h"
 #include "pit.h"
 #include "debug.h"
+#include "gdt.h"
+#include "memory.h"
+#include "pmd.h"
 #include "../gui/window.h"
 
 
@@ -97,6 +100,8 @@ static struct process *scheduler_create_thread(process_entry_t entry, size_t sta
 static void idle_thread(void);
 static uint8_t scheduler_default_user_priority(void);
 static uint8_t scheduler_default_kernel_priority(void);
+
+extern void enter_user_mode(uint32_t entry, uint32_t stack) __attribute__((noreturn));
 
 int process_set_session(struct process *proc_exec, sid_t session_id)
 {
@@ -646,6 +651,13 @@ static void reclaim_zombie(struct process *proc_exec)
 	scheduler_remove_from_sleep(proc_exec);
 	proc_exec->on_run_queue = 0;
 	proc_exec->next_run = NULL;
+	if (proc_exec->pmd_image)
+	{
+		pmd_unload_elf32(&proc_exec->address_space, proc_exec->pmd_image);
+		kfree(proc_exec->pmd_image);
+		proc_exec->pmd_image = NULL;
+	}
+	paging_address_space_destroy(&proc_exec->address_space);
 
 	proc_exec->pid = -1;
 	proc_exec->state = PROC_UNUSED;
@@ -655,6 +667,7 @@ static void reclaim_zombie(struct process *proc_exec)
 	proc_exec->exit_code = 0;
 	proc_exec->ctx.esp = 0;
 	proc_exec->entry = NULL;
+	proc_exec->native_user_mode = 0;
 	proc_exec->time_slice_ticks = 0;
 	proc_exec->time_slice_remaining = 0;
 	proc_exec->wake_deadline = 0;
@@ -703,6 +716,20 @@ static void thread_entry_trampoline(void)
 		proc_exec->entry();
 }
 
+static void pmd_thread_entry(void)
+{
+	struct process *proc_exec = current_process;
+	if (!proc_exec || !proc_exec->native_user_mode || !proc_exec->pmd_image)
+	{
+		process_exit(-1);
+		for (;;)
+			__asm__ __volatile__("hlt");
+	}
+
+	enter_user_mode(proc_exec->pmd_image->entry,
+	                proc_exec->pmd_image->stack_pointer);
+}
+
 extern void process_exit(int code);
 
 static void thread_bootstrap(void)
@@ -737,6 +764,8 @@ static struct process *scheduler_create_thread(process_entry_t entry, size_t sta
 	proc_exec->vruntime = 0;
 	proc_exec->state = PROC_READY;
 	proc_exec->entry = entry;
+	proc_exec->pmd_image = NULL;
+	proc_exec->native_user_mode = 0;
 	proc_exec->stack_size = stack_size;
 	proc_exec->time_slice_ticks = 0;
 	proc_exec->time_slice_remaining = 0;
@@ -831,6 +860,10 @@ void process_system_init(void)
 		processes[i].wake_deadline = 0;
 		processes[i].time_slice_ticks = 0;
 		processes[i].time_slice_remaining = 0;
+		processes[i].address_space.page_directory = NULL;
+		processes[i].address_space.user_page_table = NULL;
+		processes[i].pmd_image = NULL;
+		processes[i].native_user_mode = 0;
 		for (size_t slot = 0; slot < CONFIG_PROCESS_CHANNEL_SLOTS; ++slot)
 			processes[i].channel_slots[slot] = -1;
 		ipc_attach_process(&processes[i]);
@@ -883,6 +916,53 @@ int process_create_kernel(void (*entry)(void), size_t stack_size)
 	int pid = proc_exec ? proc_exec->pid : -1;
 	if (pid > 0)
 		debug_publish_task_list();
+	return pid;
+}
+
+int process_create_pmd(const void *image, size_t image_size)
+{
+	struct paging_address_space address_space = { 0 };
+	struct pmd_loaded_image *loaded =
+		(struct pmd_loaded_image *)kalloc(sizeof(*loaded));
+	if (!loaded)
+		return -1;
+
+	if (paging_address_space_create(&address_space) < 0)
+	{
+		kfree(loaded);
+		return -1;
+	}
+	if (pmd_load_elf32(image, image_size, &address_space, loaded) < 0)
+	{
+		paging_address_space_destroy(&address_space);
+		kfree(loaded);
+		return -1;
+	}
+
+	uint32_t flags;
+	__asm__ __volatile__("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
+	struct process *proc_exec =
+		scheduler_create_thread(pmd_thread_entry, PROC_STACK_SIZE,
+		                        THREAD_KIND_USER, scheduler_default_user_priority(),
+		                        1, 0);
+	int pid = proc_exec ? proc_exec->pid : -1;
+	if (proc_exec)
+	{
+		proc_exec->address_space = address_space;
+		proc_exec->pmd_image = loaded;
+		proc_exec->native_user_mode = 1;
+		address_space.page_directory = NULL;
+		address_space.user_page_table = NULL;
+		debug_publish_task_list();
+	}
+	__asm__ __volatile__("pushl %0; popfl" : : "r"(flags) : "memory");
+
+	if (!proc_exec)
+	{
+		pmd_unload_elf32(&address_space, loaded);
+		paging_address_space_destroy(&address_space);
+		kfree(loaded);
+	}
 	return pid;
 }
 
@@ -1026,6 +1106,8 @@ void process_schedule(void)
 		current_process = next;
 		next->state = PROC_RUNNING;
 		scheduler_arm_timeslice(next);
+		paging_switch(&next->address_space);
+		gdt_set_kernel_stack((uint32_t)(uintptr_t)(next->stack + next->stack_size));
 
 		/* Park with interrupts disabled so no timer tick can land between
 		 * the ownership flag and the switch; the thread re-enables them via

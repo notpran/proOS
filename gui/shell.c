@@ -1,6 +1,12 @@
 #include "shell.h"
 
 #include "pit.h"
+#include "terminal.h"
+#include "input.h"
+#include "../kernel/klog.h"
+#include "../kernel/memory.h"
+#include "../kernel/pmd_package.h"
+#include "../kernel/vfs.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -18,16 +24,37 @@
 #define SHELL_DOCK_ICON 0x00D5E7F2u
 #define SHELL_DOCK_HOVER 0x00F2B84Bu
 #define SHELL_DOCK_SELECTED 0x0058C4B6u
-#define SHELL_DOCK_ITEMS 5
+#define SHELL_DOCK_BUILTIN_ITEMS 5
 #define SHELL_DOCK_ITEM_WIDTH 48
 #define SHELL_DOCK_GAP 6
+#define SHELL_DOCK_ICON_SIZE 28
+#define SHELL_DOCK_MAX_APPS 8
+#define SHELL_DOCK_RESCAN_TICKS 200u
+
+typedef struct
+{
+    char id[9];
+    char name[33];
+    char entry_path[PMD_PACKAGE_APP_PATH_MAX];
+    uint32_t color;
+    int has_icon;
+    uint32_t icon_pixels[SHELL_DOCK_ICON_SIZE * SHELL_DOCK_ICON_SIZE];
+} dock_app_t;
 
 static int shell_ready;
 static int menu_open;
 static int menu_hover;
 static int dock_hover = -1;
 static int dock_selected = -1;
-static gui_shell_launch_handler_t launch_handler;
+static dock_app_t dock_apps[SHELL_DOCK_MAX_APPS];
+static size_t dock_app_count;
+static uint64_t dock_last_scan;
+static int dock_scanned;
+
+static const uint32_t dock_app_palette[] = {
+    0x0058C4B6u, 0x00F2B84Bu, 0x0038BDF8u, 0x00F472B6u,
+    0x00A3E635u, 0x00A78BFAu, 0x00FB923Cu, 0x00F87171u
+};
 
 static const uint8_t *glyph_for(char value)
 {
@@ -146,11 +173,149 @@ static void draw_icon(gfx_surface_t *surface, int x, int y, int item, uint32_t c
     }
 }
 
-static void dock_geometry(const gfx_surface_t *surface, int *x, int *y, int *width)
+static uint32_t dock_color_for(const char *id)
 {
-    *width = SHELL_DOCK_ITEMS * SHELL_DOCK_ITEM_WIDTH + (SHELL_DOCK_ITEMS - 1) * SHELL_DOCK_GAP;
+    uint32_t hash = 5381u;
+    for (const char *p = id; *p; ++p)
+        hash = hash * 33u + (uint8_t)*p;
+    return dock_app_palette[hash % (sizeof(dock_app_palette) / sizeof(dock_app_palette[0]))];
+}
+
+static uint16_t bmp_u16(const uint8_t *p, size_t off)
+{
+    return (uint16_t)(p[off] | ((uint16_t)p[off + 1u] << 8));
+}
+
+static uint32_t bmp_u32(const uint8_t *p, size_t off)
+{
+    return (uint32_t)p[off] | ((uint32_t)p[off + 1u] << 8) |
+           ((uint32_t)p[off + 2u] << 16) | ((uint32_t)p[off + 3u] << 24);
+}
+
+/* Decode an uncompressed 24-bpp BMP asset into a 28x28 tile (nearest
+ * neighbour). Returns 1 on success. */
+static int dock_decode_bmp(const char *path, uint32_t *pixels)
+{
+    uint8_t *data = (uint8_t *)kalloc(VFS_INLINE_CAP);
+    int length;
+    int ok = 0;
+    if (!data)
+        return 0;
+    length = vfs_read_path(path, (char *)data, VFS_INLINE_CAP);
+    if (length >= 54 && data[0] == 'B' && data[1] == 'M')
+    {
+        uint32_t data_off = bmp_u32(data, 10);
+        int32_t width = (int32_t)bmp_u32(data, 18);
+        int32_t height = (int32_t)bmp_u32(data, 22);
+        int top_down = height < 0;
+        uint32_t rows = top_down ? (uint32_t)-height : (uint32_t)height;
+        uint32_t stride = (((uint32_t)width * 3u + 3u) / 4u) * 4u;
+        if (bmp_u32(data, 14) >= 40u && bmp_u16(data, 26) == 1u &&
+            bmp_u16(data, 28) == 24u && bmp_u32(data, 30) == 0u &&
+            width > 0 && rows > 0 &&
+            (uint64_t)data_off + (uint64_t)stride * rows <= (uint32_t)length)
+        {
+            ok = 1;
+            for (int ty = 0; ty < SHELL_DOCK_ICON_SIZE; ++ty)
+            {
+                uint32_t sy = (uint32_t)ty * rows / SHELL_DOCK_ICON_SIZE;
+                uint32_t row = top_down ? sy : (rows - 1u - sy);
+                const uint8_t *src_row = data + data_off + (size_t)row * stride;
+                for (int tx = 0; tx < SHELL_DOCK_ICON_SIZE; ++tx)
+                {
+                    uint32_t sx = (uint32_t)tx * (uint32_t)width / SHELL_DOCK_ICON_SIZE;
+                    const uint8_t *px = src_row + (size_t)sx * 3u;
+                    pixels[(size_t)ty * SHELL_DOCK_ICON_SIZE + (size_t)tx] =
+                        ((uint32_t)px[2] << 16) | ((uint32_t)px[1] << 8) | (uint32_t)px[0];
+                }
+            }
+        }
+    }
+    kfree(data);
+    return ok;
+}
+
+static void dock_scan_apps(void)
+{
+    /* Static: the GUI thread stack is only CONFIG_PROC_STACK_SIZE (4 KiB)
+     * and this array alone is ~2.5 KiB. */
+    static struct pmd_package_app found[SHELL_DOCK_MAX_APPS];
+    size_t count = 0;
+    dock_app_count = 0;
+    if (pmd_package_enumerate(NULL, found, SHELL_DOCK_MAX_APPS, &count) != 0)
+        return;
+    for (size_t i = 0; i < count; ++i)
+    {
+        dock_app_t *app = &dock_apps[i];
+        size_t j;
+        for (j = 0; found[i].id[j] && j + 1u < sizeof(app->id); ++j)
+            app->id[j] = found[i].id[j];
+        app->id[j] = '\0';
+        for (j = 0; found[i].name[j] && j + 1u < sizeof(app->name); ++j)
+            app->name[j] = found[i].name[j];
+        app->name[j] = '\0';
+        for (j = 0; found[i].entry_path[j] && j + 1u < sizeof(app->entry_path); ++j)
+            app->entry_path[j] = found[i].entry_path[j];
+        app->entry_path[j] = '\0';
+        app->color = dock_color_for(app->id);
+        app->has_icon = found[i].icon_path[0] != '\0' &&
+                        dock_decode_bmp(found[i].icon_path, app->icon_pixels);
+    }
+    dock_app_count = count;
+}
+
+static int dock_item_count(int surface_width)
+{
+    int total = SHELL_DOCK_BUILTIN_ITEMS + (int)dock_app_count;
+    int fit = (surface_width - 16 + SHELL_DOCK_GAP) /
+              (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP);
+    if (fit < SHELL_DOCK_BUILTIN_ITEMS)
+        fit = SHELL_DOCK_BUILTIN_ITEMS;
+    return total < fit ? total : fit;
+}
+
+static void dock_geometry(const gfx_surface_t *surface, int *x, int *y, int *width, int *count)
+{
+    *count = dock_item_count((int)surface->width);
+    *width = *count * SHELL_DOCK_ITEM_WIDTH + (*count - 1) * SHELL_DOCK_GAP;
     *x = ((int)surface->width - *width) / 2;
     *y = (int)surface->height - GUI_SHELL_DOCK_HEIGHT;
+}
+
+static int dock_hit_item(int cursor_x, int cursor_y, int dock_x, int dock_y, int count)
+{
+    if (cursor_y < dock_y || cursor_y >= dock_y + 58)
+        return -1;
+    for (int item = 0; item < count; ++item)
+    {
+        int item_x = dock_x + item * (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP) + 10;
+        if (cursor_x >= item_x - 4 && cursor_x < item_x + SHELL_DOCK_ITEM_WIDTH - 4)
+            return item;
+    }
+    return -1;
+}
+
+static void draw_app_icon(gfx_surface_t *surface, int x, int y, const dock_app_t *app)
+{
+    if (app->has_icon)
+    {
+        for (int row = 0; row < SHELL_DOCK_ICON_SIZE; ++row)
+            for (int col = 0; col < SHELL_DOCK_ICON_SIZE; ++col)
+                gfx_put_pixel(surface, x + col, y + row,
+                              app->icon_pixels[(size_t)row * SHELL_DOCK_ICON_SIZE + (size_t)col]);
+        gfx_draw_rect(surface, x, y, SHELL_DOCK_ICON_SIZE, SHELL_DOCK_ICON_SIZE, SHELL_DOCK_EDGE);
+        return;
+    }
+    gfx_fill_rect(surface, x, y, SHELL_DOCK_ICON_SIZE, SHELL_DOCK_ICON_SIZE, app->color);
+    gfx_draw_rect(surface, x, y, SHELL_DOCK_ICON_SIZE, SHELL_DOCK_ICON_SIZE, SHELL_DOCK_EDGE);
+    /* Initial letter, drawn 3x from the 5x7-ish glyph for legibility. */
+    {
+        const uint8_t *glyph = glyph_for(app->name[0] ? app->name[0] : '?');
+        for (int row = 0; row < 5; ++row)
+            for (int col = 0; col < 5; ++col)
+                if (glyph[row] & (uint8_t)(1u << (4 - col)))
+                    gfx_fill_rect(surface, x + 6 + col * 3, y + 6 + row * 3, 3, 3, SHELL_MENU_COLOR);
+    }
 }
 
 void gui_shell_init(void)
@@ -160,11 +325,9 @@ void gui_shell_init(void)
     menu_hover = 0;
     dock_hover = -1;
     dock_selected = -1;
-}
-
-void gui_shell_set_launch_handler(gui_shell_launch_handler_t handler)
-{
-    launch_handler = handler;
+    dock_app_count = 0;
+    dock_last_scan = 0;
+    dock_scanned = 0;
 }
 
 void gui_shell_render_background(gfx_surface_t *surface)
@@ -214,16 +377,51 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
     draw_text(surface, (int)surface->width - 72, 9, "SYS", SHELL_MENU_MUTED);
     draw_text(surface, (int)surface->width - 38, 9, clock_text, SHELL_MENU_TEXT);
 
-    dock_geometry(surface, &dock_x, &dock_y, &dock_width);
-    gfx_fill_rect(surface, dock_x - 8, dock_y, dock_width + 16, 58, SHELL_DOCK_COLOR);
-    gfx_draw_rect(surface, dock_x - 8, dock_y, dock_width + 16, 58, SHELL_DOCK_EDGE);
-    for (int item = 0; item < SHELL_DOCK_ITEMS; ++item)
+    if (!dock_scanned || ticks - dock_last_scan >= SHELL_DOCK_RESCAN_TICKS)
     {
-        int item_x = dock_x + item * (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP) + 10;
-        uint32_t color = item == dock_selected ? SHELL_DOCK_SELECTED : SHELL_DOCK_ICON;
-        if (item == dock_hover)
-            color = SHELL_DOCK_HOVER;
-        draw_icon(surface, item_x, dock_y + 14, item, color);
+        dock_scan_apps();
+        dock_scanned = 1;
+        dock_last_scan = ticks;
+    }
+    {
+        int dock_count;
+        dock_geometry(surface, &dock_x, &dock_y, &dock_width, &dock_count);
+        gfx_fill_rect(surface, dock_x - 8, dock_y, dock_width + 16, 58, SHELL_DOCK_COLOR);
+        gfx_draw_rect(surface, dock_x - 8, dock_y, dock_width + 16, 58, SHELL_DOCK_EDGE);
+        for (int item = 0; item < dock_count; ++item)
+        {
+            int item_x = dock_x + item * (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP) + 10;
+            if (item < SHELL_DOCK_BUILTIN_ITEMS)
+            {
+                uint32_t color = item == dock_selected ? SHELL_DOCK_SELECTED : SHELL_DOCK_ICON;
+                if (item == dock_hover)
+                    color = SHELL_DOCK_HOVER;
+                draw_icon(surface, item_x, dock_y + 14, item, color);
+            }
+            else
+            {
+                const dock_app_t *app = &dock_apps[(size_t)(item - SHELL_DOCK_BUILTIN_ITEMS)];
+                draw_app_icon(surface, item_x, dock_y + 14, app);
+                if (item == dock_hover)
+                    gfx_draw_rect(surface, item_x - 2, dock_y + 12,
+                                  SHELL_DOCK_ICON_SIZE + 4, SHELL_DOCK_ICON_SIZE + 4,
+                                  SHELL_DOCK_HOVER);
+            }
+        }
+        if (dock_hover >= SHELL_DOCK_BUILTIN_ITEMS &&
+            dock_hover < SHELL_DOCK_BUILTIN_ITEMS + (int)dock_app_count)
+        {
+            const char *name = dock_apps[(size_t)(dock_hover - SHELL_DOCK_BUILTIN_ITEMS)].name;
+            size_t name_len = 0;
+            int label_x;
+            while (name[name_len])
+                ++name_len;
+            label_x = dock_x - 8 +
+                      (dock_width + 16 - (int)name_len * 7) / 2;
+            if (label_x < 8)
+                label_x = 8;
+            draw_text(surface, label_x, dock_y - 12, name, SHELL_MENU_TEXT);
+        }
     }
 
     if (menu_open)
@@ -239,32 +437,31 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
 int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
 {
     const framebuffer_t *framebuffer = gfx_framebuffer();
-    int dock_height;
     int dock_x;
     int dock_y;
     int dock_width;
+    int dock_count;
+    int dock_item;
     if (!shell_ready || !event || !framebuffer)
         return 0;
-    dock_width = SHELL_DOCK_ITEMS * SHELL_DOCK_ITEM_WIDTH +
-                 (SHELL_DOCK_ITEMS - 1) * SHELL_DOCK_GAP;
-    dock_x = ((int)framebuffer->width - dock_width) / 2;
-    dock_height = GUI_SHELL_DOCK_HEIGHT;
-    dock_y = (int)framebuffer->height - dock_height;
+    {
+        gfx_surface_t probe;
+        probe.pixels = (uint32_t *)1;
+        probe.width = framebuffer->width;
+        probe.height = framebuffer->height;
+        probe.stride = framebuffer->width;
+        dock_geometry(&probe, &dock_x, &dock_y, &dock_width, &dock_count);
+    }
+    dock_item = dock_hit_item(cursor_x, cursor_y, dock_x, dock_y, dock_count);
     if (event->type == GUI_EVENT_MOUSE_MOVE)
     {
-        dock_hover = -1;
-        if (cursor_y >= dock_y && cursor_y < dock_y + 58 &&
-            cursor_x >= dock_x && cursor_x < dock_x + dock_width)
-        {
-            int item = (cursor_x - dock_x) / (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP);
-            if (item >= 0 && item < SHELL_DOCK_ITEMS)
-                dock_hover = item;
-        }
+        dock_hover = dock_item;
         menu_hover = menu_open && cursor_x >= 8 && cursor_x < 184 &&
                      cursor_y >= GUI_SHELL_MENU_HEIGHT && cursor_y < GUI_SHELL_MENU_HEIGHT + 76;
         return 0;
     }
-    if (event->type != GUI_EVENT_MOUSE_BUTTON_DOWN || event->code != 1u)
+    if (event->type != GUI_EVENT_MOUSE_BUTTON_DOWN ||
+        event->code != GUI_MOUSE_BUTTON_CODE_LEFT)
         return 0;
     if (menu_open)
     {
@@ -281,16 +478,16 @@ int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
         menu_open = 1;
         return 1;
     }
-    if (cursor_y >= dock_y && cursor_y < dock_y + 58 &&
-        cursor_x >= dock_x && cursor_x < dock_x + dock_width)
+    if (dock_item >= 0)
     {
-        int item = (cursor_x - dock_x) / (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP);
-        if (item >= 0 && item < SHELL_DOCK_ITEMS)
-        {
-            dock_selected = item;
-            if (launch_handler)
-                launch_handler((uint32_t)item);
-        }
+        dock_selected = dock_item;
+        if (dock_item == 2 && gui_terminal_open() < 0)
+            klog_error("gui: failed to open dock terminal");
+        else if (dock_item >= SHELL_DOCK_BUILTIN_ITEMS &&
+                 dock_item < SHELL_DOCK_BUILTIN_ITEMS + (int)dock_app_count &&
+                 pmd_package_launch(
+                     dock_apps[(size_t)(dock_item - SHELL_DOCK_BUILTIN_ITEMS)].entry_path) < 0)
+            klog_error("gui: failed to launch dock app");
         return 1;
     }
     return 0;
