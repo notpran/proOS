@@ -508,6 +508,65 @@ static void build_image(void)
         }
         printf("[fat16_image] embedded HELLO.PMD bundle (install: pkg install /Volumes/Disk0/HELLO.PMD)\n");
     }
+
+    /* EDITOR.PMD bundle: install with pkg install /Volumes/Disk0/EDITOR.PMD */
+    {
+        static const char bundle_name[11] = {'E','D','I','T','O','R',' ',' ','P','M','D'};
+        static const char bin_name[11] = {'B','I','N',' ',' ',' ',' ',' ',' ',' ',' '};
+        static const char manifest_name[11] = {'M','A','N','I','F','E','S','T','I','N','I'};
+        static const char editor_elf_name[11] = {'E','D','I','T','O','R',' ',' ','E','L','F'};
+        static const char manifest_text[] =
+            "format=1\n"
+            "id=editor\n"
+            "name=Editor\n"
+            "version=0.1.0\n"
+            "entry=BIN/EDITOR.ELF\n";
+        uint16_t bundle = make_subdir(0, bundle_name);
+        uint16_t bin_dir = bundle ? make_subdir(bundle, bin_name) : 0;
+
+        uint32_t editor_size = 0;
+        uint8_t *editor_data = load_file("build/editor.pmd", &editor_size);
+
+        if (bundle)
+            append_file_in_dir(bundle, manifest_name,
+                               (const uint8_t *)manifest_text,
+                               (uint32_t)strlen(manifest_text));
+        if (bin_dir && editor_data && editor_size > 0)
+            append_file_in_dir(bin_dir, editor_elf_name, editor_data, editor_size);
+        if (editor_data)
+            free(editor_data);
+        printf("[fat16_image] embedded EDITOR.PMD bundle (install: pkg install /Volumes/Disk0/EDITOR.PMD)\n");
+    }
+
+    /* TERMINAL.PMD bundle: install with pkg install /Volumes/Disk0/TERMINAL.PMD */
+    {
+        static const char bundle_name[11] = {'T','E','R','M','I','N','A','L','P','M','D'};
+        static const char bin_name[11] = {'B','I','N',' ',' ',' ',' ',' ',' ',' ',' '};
+        static const char manifest_name[11] = {'M','A','N','I','F','E','S','T','I','N','I'};
+        static const char terminal_elf_name[11] = {'T','E','R','M','I','N','A','L','E','L','F'};
+        static const char manifest_text[] =
+            "format=1\n"
+            "id=terminal\n"
+            "name=Terminal\n"
+            "version=0.1.0\n"
+            "entry=BIN/TERMINAL.ELF\n";
+        uint16_t bundle = make_subdir(0, bundle_name);
+        uint16_t bin_dir = bundle ? make_subdir(bundle, bin_name) : 0;
+
+        uint32_t terminal_size = 0;
+        uint8_t *terminal_data = load_file("build/terminal.pmd", &terminal_size);
+
+        if (bundle)
+            append_file_in_dir(bundle, manifest_name,
+                               (const uint8_t *)manifest_text,
+                               (uint32_t)strlen(manifest_text));
+        if (bin_dir && terminal_data && terminal_size > 0)
+            append_file_in_dir(bin_dir, terminal_elf_name, terminal_data, terminal_size);
+        if (terminal_data)
+            free(terminal_data);
+        printf("[fat16_image] embedded TERMINAL.PMD bundle (install: pkg install /Volumes/Disk0/TERMINAL.PMD)\n");
+    }
+
     if (pmd_data != test_pmd)
         free(pmd_data);
 }

@@ -1,5 +1,6 @@
 #include "proc.h"
 #include "security.h"
+#include "../gui/terminal.h"
 #include "ipc.h"
 #include "service.h"
 #include "vga.h"
@@ -921,6 +922,9 @@ int process_create_kernel(void (*entry)(void), size_t stack_size)
 
 int process_create_pmd(const void *image, size_t image_size)
 {
+	if (terminal_input_active() || gui_terminal_open() < 0)
+		return -1;
+
 	struct paging_address_space address_space = { 0 };
 	struct pmd_loaded_image *loaded =
 		(struct pmd_loaded_image *)kalloc(sizeof(*loaded));
@@ -953,6 +957,7 @@ int process_create_pmd(const void *image, size_t image_size)
 		proc_exec->native_user_mode = 1;
 		address_space.page_directory = NULL;
 		address_space.user_page_table = NULL;
+		terminal_input_claim(pid);
 		debug_publish_task_list();
 	}
 	__asm__ __volatile__("pushl %0; popfl" : : "r"(flags) : "memory");
@@ -1067,6 +1072,7 @@ void process_exit(int code)
 		return;
 
     process_clear_session(proc_exec);
+    terminal_input_release(proc_exec->pid);
 	gui_window_destroy_owner(proc_exec->pid);
 
 	ipc_process_cleanup(proc_exec);

@@ -16,6 +16,8 @@ x11*.ppm
 way*.ppm
 stress*.ppm
 *.ppm
+tools/*
+
 
 # Local testing scripts (kept out of commits; run manually)
 tools/test_cursor.py

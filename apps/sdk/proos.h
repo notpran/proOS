@@ -6,8 +6,22 @@
 enum pmd_syscall_number
 {
     PMD_SYS_WRITE = 0,
-    PMD_SYS_EXIT = 5
+    PMD_SYS_EXIT = 5,
+    PMD_SYS_SLEEP = 11,
+    PMD_SYS_TTY_READ = 23,
+    PMD_SYS_TTY_CLEAR = 24,
+    PMD_SYS_FILE_READ = 25,
+    PMD_SYS_FILE_WRITE = 26,
+    PMD_SYS_PACKAGE_LIST = 27,
+    PMD_SYS_PACKAGE_INSTALL = 28,
+    PMD_SYS_PACKAGE_UPDATE = 29
 };
+
+#define PMD_KEY_ARROW_UP 0x80u
+#define PMD_KEY_ARROW_DOWN 0x81u
+#define PMD_KEY_ARROW_LEFT 0x82u
+#define PMD_KEY_ARROW_RIGHT 0x83u
+#define PMD_KEY_ESCAPE 0x01u
 
 struct pmd_syscall_envelope
 {
@@ -18,13 +32,18 @@ struct pmd_syscall_envelope
     uint32_t status;
 };
 
-static inline int32_t pmd_syscall(uint32_t number,
-                                  uint32_t argc,
-                                  uint32_t arg0,
-                                  uint32_t arg1)
+struct pmd_key_event
+{
+    uint32_t code;
+    uint32_t ch;
+};
+
+static inline int32_t pmd_syscall4(uint32_t number, uint32_t argc,
+                                   uint32_t arg0, uint32_t arg1,
+                                   uint32_t arg2, uint32_t arg3)
 {
     struct pmd_syscall_envelope message = {
-        number, argc, {arg0, arg1, 0, 0}, 0, 0
+        number, argc, {arg0, arg1, arg2, arg3}, 0, 0
     };
     uint32_t message_address = (uint32_t)(uintptr_t)&message;
     __asm__ __volatile__("int $0x80"
@@ -34,9 +53,67 @@ static inline int32_t pmd_syscall(uint32_t number,
     return message.result;
 }
 
+static inline int32_t pmd_syscall(uint32_t number, uint32_t argc,
+                                  uint32_t arg0, uint32_t arg1)
+{
+    return pmd_syscall4(number, argc, arg0, arg1, 0, 0);
+}
+
 static inline int32_t pmd_write(const char *text, uint32_t length)
 {
     return pmd_syscall(PMD_SYS_WRITE, 2, (uint32_t)(uintptr_t)text, length);
+}
+
+static inline void pmd_tty_clear(void)
+{
+    (void)pmd_syscall(PMD_SYS_TTY_CLEAR, 0, 0, 0);
+}
+
+static inline int32_t pmd_tty_read(struct pmd_key_event *event)
+{
+    return pmd_syscall(PMD_SYS_TTY_READ, 1, (uint32_t)(uintptr_t)event, 0);
+}
+
+static inline int32_t pmd_tty_read_wait(struct pmd_key_event *event)
+{
+    int32_t result;
+    while ((result = pmd_tty_read(event)) == 0)
+        (void)pmd_syscall(PMD_SYS_SLEEP, 1, 1, 0);
+    return result;
+}
+
+static inline int32_t pmd_file_read(const char *path, char *buffer,
+                                    uint32_t capacity)
+{
+    return pmd_syscall4(PMD_SYS_FILE_READ, 3,
+                        (uint32_t)(uintptr_t)path,
+                        (uint32_t)(uintptr_t)buffer, capacity, 0);
+}
+
+static inline int32_t pmd_file_write(const char *path, const char *buffer,
+                                     uint32_t length)
+{
+    return pmd_syscall4(PMD_SYS_FILE_WRITE, 3,
+                        (uint32_t)(uintptr_t)path,
+                        (uint32_t)(uintptr_t)buffer, length, 0);
+}
+
+static inline int32_t pmd_package_list(const char *volume)
+{
+    return pmd_syscall4(PMD_SYS_PACKAGE_LIST, volume ? 1u : 0u,
+                        (uint32_t)(uintptr_t)volume, 0, 0, 0);
+}
+
+static inline int32_t pmd_package_install(const char *path)
+{
+    return pmd_syscall(PMD_SYS_PACKAGE_INSTALL, 1,
+                       (uint32_t)(uintptr_t)path, 0);
+}
+
+static inline int32_t pmd_package_update(const char *path)
+{
+    return pmd_syscall(PMD_SYS_PACKAGE_UPDATE, 1,
+                       (uint32_t)(uintptr_t)path, 0);
 }
 
 static inline void pmd_exit(int32_t status)
