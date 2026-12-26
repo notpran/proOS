@@ -18,6 +18,8 @@
 #include "bios_fallback.h"
 #include "volmgr.h"
 #include "service.h"
+#include "spinlock.h"
+#include "pic.h"
 
 static const struct kernel_symbol builtin_symbols[] = {
     { "klog_emit", (uintptr_t)&klog_emit },
@@ -82,12 +84,20 @@ static const struct kernel_symbol builtin_symbols[] = {
     { "irq_mailbox_peek", (uintptr_t)&irq_mailbox_peek },
     { "irq_mailbox_flush", (uintptr_t)&irq_mailbox_flush },
     { "irq_dispatch_event", (uintptr_t)&irq_dispatch_event },
+    { "spinlock_init", (uintptr_t)&spinlock_init },
+    { "spinlock_lock", (uintptr_t)&spinlock_lock },
+    { "spinlock_unlock", (uintptr_t)&spinlock_unlock },
+    { "spinlock_lock_irqsave", (uintptr_t)&spinlock_lock_irqsave },
+    { "spinlock_unlock_irqrestore", (uintptr_t)&spinlock_unlock_irqrestore },
+    { "pic_set_mask", (uintptr_t)&pic_set_mask },
+    { "pic_clear_mask", (uintptr_t)&pic_clear_mask },
     { "memcpy", (uintptr_t)&memcpy },
     { "memset", (uintptr_t)&memset },
     { "memmove", (uintptr_t)&memmove },
     { "syscall_register_handler", (uintptr_t)&syscall_register_handler },
     { "syscall_unregister_handler", (uintptr_t)&syscall_unregister_handler },
     { "syscall_validate_user_buffer", (uintptr_t)&syscall_validate_user_buffer },
+    { "syscall_validate_user_buffer_write", (uintptr_t)&syscall_validate_user_buffer_write },
     { "syscall_validate_user_pointer", (uintptr_t)&syscall_validate_user_pointer },
     { "blockdev_register", (uintptr_t)&blockdev_register },
     { "blockdev_read", (uintptr_t)&blockdev_read },

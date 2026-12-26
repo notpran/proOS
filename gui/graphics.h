@@ -4,6 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct
 {
     uint32_t address;
@@ -34,5 +38,9 @@ void gfx_present(void);
 
 gfx_surface_t *gfx_surface_create(uint32_t width, uint32_t height);
 void gfx_surface_destroy(gfx_surface_t *surface);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

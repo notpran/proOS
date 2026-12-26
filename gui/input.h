@@ -26,6 +26,8 @@ typedef struct
 } gui_input_event_t;
 
 #define GUI_INPUT_FLAG_REPEAT 0x00000001u
+#define GUI_MOUSE_BUTTON_COUNT 5u
+#define GUI_MOUSE_BUTTON_CODE_LEFT 1u
 
 #define GUI_INPUT_IPC_TYPE 0x47554901u
 

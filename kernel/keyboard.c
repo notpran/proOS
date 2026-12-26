@@ -44,7 +44,7 @@ static int32_t sys_legacy_kbd_poll(struct syscall_envelope *message)
     if (!message || message->argc < 1)
         return -1;
     event = (struct legacy_keyboard_event *)(uintptr_t)message->args[0];
-    if (syscall_validate_user_buffer(event, sizeof(*event)) < 0)
+    if (!syscall_validate_user_buffer_write(event, sizeof(*event)))
         return -1;
 
     /* The ring is filled by the IRQ handler. If interrupts are starved the

@@ -445,7 +445,9 @@ typedef struct {
      use __float128 here; that is only available on some
      architectures, but only on i386 is extra alignment needed for
      __float128.  */
-#ifdef __i386__
+#if defined(__i386__) && !defined(__cplusplus)
+  /* clang on i386 rejects __float128 in C++ mode; max_align_t alignment is
+   * not load-bearing for proOS, so skip the member there. */
   __float128 __max_align_f128 __attribute__((__aligned__(__alignof(__float128))));
 #endif
 } max_align_t;

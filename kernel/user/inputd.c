@@ -7,29 +7,16 @@
 #include "../../gui/input.h"
 
 #define INPUT_KEY_STATE_COUNT 256
-#define INPUTD_MOUSE_SENSITIVITY_DEFAULT 2
+#define INPUTD_SEND_FAIL_LIMIT 50
 
 static uint8_t key_state[INPUT_KEY_STATE_COUNT];
-static volatile int mouse_sensitivity = INPUTD_MOUSE_SENSITIVITY_DEFAULT;
-
-int inputd_mouse_sensitivity_get(void)
-{
-    return mouse_sensitivity;
-}
-
-int inputd_mouse_sensitivity_set(int sensitivity)
-{
-    if (sensitivity < INPUTD_MOUSE_SENSITIVITY_MIN ||
-        sensitivity > INPUTD_MOUSE_SENSITIVITY_MAX)
-        return -1;
-    mouse_sensitivity = sensitivity;
-    return 0;
-}
+static int send_fail_streak;
 
 static void reset_input_state(uint32_t *previous_buttons)
 {
     for (size_t i = 0; i < INPUT_KEY_STATE_COUNT; ++i)
         key_state[i] = 0;
+    send_fail_streak = 0;
     if (previous_buttons)
         *previous_buttons = 0;
 }
@@ -40,9 +27,19 @@ static int send_input_event(pid_t *gui_pid, const gui_input_event_t *event)
         return -1;
     if (sys_ipc_send(*gui_pid, event, sizeof(*event)) < 0)
     {
-        *gui_pid = -1;
+        /* A single failure is usually a transient full mailbox (the GUI
+         * drains every frame), not a dead GUI. Keep the connection and
+         * only force a reconnect after a sustained failure streak --
+         * invalidating on the first failure used to wedge input forever
+         * because the reconnect path was then re-entered every loop. */
+        if (++send_fail_streak >= INPUTD_SEND_FAIL_LIMIT)
+        {
+            send_fail_streak = 0;
+            *gui_pid = -1;
+        }
         return -1;
     }
+    send_fail_streak = 0;
     return 0;
 }
 
@@ -102,23 +99,26 @@ void user_inputd(void)
         while (sys_mouse_poll(&mouse) > 0)
         {
             gui_input_event_t event;
-            int sensitivity = inputd_mouse_sensitivity_get();
             event.type = GUI_INPUT_MOUSE_MOVE;
-            event.x = mouse.dx * sensitivity;
-            event.y = mouse.dy * sensitivity;
+            event.x = inputd_mouse_scale_delta(mouse.dx, mouse.device_id);
+            event.y = inputd_mouse_scale_delta(mouse.dy, mouse.device_id);
             event.code = 0;
             event.buttons = mouse.buttons;
             event.flags = 0;
             event.ch = 0;
-            if (send_input_event(&gui_pid, &event) < 0)
+            /* Only forward a MOVE when the pointer actually moved; button-
+             * and wheel-only packets would otherwise spam zero deltas. */
+            if ((event.x != 0 || event.y != 0) &&
+                send_input_event(&gui_pid, &event) < 0)
                 break;
             uint32_t changed = previous_buttons ^ mouse.buttons;
-            for (uint32_t button = 1u; button <= 4u; button <<= 1u)
+            for (uint32_t index = 0; index < GUI_MOUSE_BUTTON_COUNT; ++index)
             {
+                uint32_t button = 1u << index;
                 if ((changed & button) == 0u)
                     continue;
                 event.type = (mouse.buttons & button) ? GUI_INPUT_MOUSE_BUTTON_DOWN : GUI_INPUT_MOUSE_BUTTON_UP;
-                event.code = button;
+                event.code = index + 1u;
                 event.ch = 0;
                 if (send_input_event(&gui_pid, &event) < 0)
                     break;
@@ -126,6 +126,16 @@ void user_inputd(void)
             previous_buttons = mouse.buttons;
             if (gui_pid <= 0)
                 break;
+            if (mouse.wheel != 0)
+            {
+                event.type = GUI_INPUT_MOUSE_SCROLL;
+                event.x = 0;
+                event.y = mouse.wheel;
+                event.code = 0;
+                event.ch = 0;
+                if (send_input_event(&gui_pid, &event) < 0)
+                    break;
+            }
         }
         sys_sleep(10);
     }

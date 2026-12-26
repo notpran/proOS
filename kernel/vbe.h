@@ -4,6 +4,10 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define BOOT_INFO_MAGIC 0x534F5250u
 #define BOOT_INFO_ADDR 0x0000FE00u
 
@@ -63,4 +67,7 @@ void vbe_console_set_colors(uint8_t fg_attr, uint8_t bg_attr);
 void vbe_console_clear(uint8_t attr);
 void vbe_console_putc(char c);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

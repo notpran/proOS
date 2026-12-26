@@ -1,57 +1,58 @@
 # Native application images (.pmd)
 
-## Current target and limitations
+## Current runtime
 
-The kernel and boot path are 32-bit i386 protected mode. The kernel linker script
-emits `elf32-i386`; the existing `.kmd` module loader handles relocatable
-`ET_REL` modules, not applications. The process scheduler's `THREAD_KIND_USER`
-label does not mean CPU user mode: those threads currently share the kernel
-address space and execute at Ring 0. Paging, per-process address spaces, user
-GDT descriptors, a TSS/kernel stack transition, and safe user-fault teardown
-are not implemented. Consequently proOS must not execute a `.pmd` image yet.
-The existing GUI and window ownership cleanup do not constitute an application
-GUI or isolation interface.
+The kernel accepts static ELF32/i386 `ET_EXEC` images through `run`. It creates
+a per-process page directory, maps the image and a one-page stack as user
+pages, enters Ring 3 through `iret`, and updates the TSS kernel stack when the
+scheduler switches processes. User exception faults terminate the application;
+the scheduler releases its image frames and page tables during zombie cleanup.
+Existing `process_create` service threads still run in Ring 0; this user-mode
+path is currently specific to native ELF images started with `run`.
 
-## Supported validation subset
+The available user virtual region is the 4 MiB range beginning at
+`0x40000000`. The top page is reserved for the stack. ELF load pages must be
+within this range, may not share a page, and are limited to read-only or
+read/write mappings. ELF metadata is validated before allocation. The current
+VFS path reader limits a raw application image to 8191 bytes.
 
-`.pmd` is a filename convention for a static ELF32/i386 `ET_EXEC` image. The
-kernel's `pmd_validate_elf32` checks ELF identity, class, byte order, machine,
-header and program-header sizes, load-segment bounds, address range, alignment,
-permissions, overlapping segments, and that the entry point lies in an
-executable segment. Dynamic/interpreter images, writable-and-executable
-segments, addresses outside the provisional user range, and malformed images
-are rejected. This validation is not a loader and does not allocate or map
-segments. `pmdcheck <path.pmd>` reads an image through VFS (up to 8191 bytes)
-and reports validation status only; it never transfers control to the image.
-The FAT16 image generator places `HELLO.PMD` immediately after `README.TXT`,
-before optional font/module files, so it remains within the bootloader's
-currently loaded FAT16 prefix. It uses `build/hello.pmd` when that artifact is
-available, otherwise it generates a tiny ELF32 syscall demonstration image.
-That fallback is a disk fixture, not the C sample's compiled output.
+Native applications may use only `SYS_WRITE` (up to 4096 bytes per call),
+`SYS_YIELD`, `SYS_EXIT`, and `SYS_SLEEP`. Syscall envelopes and buffers are
+checked against present user page-table entries; output buffers additionally
+require writable mappings.
+Filesystem, IPC, window, and GUI APIs are not exposed to these applications.
+The 32-bit paging setup has no execute-disable bit, so page permissions do not
+provide hardware-enforced non-executable data pages. Treat this runtime as an
+early isolation foundation, not a hardened security boundary.
 
-`run <path.pmd>` currently validates the file and then refuses execution. This
-is intentional: jumping to it would execute untrusted code in Ring 0, without
-an isolated address space or safe fault/exit handling. The boot FAT volume is
-mounted at `/Volumes/Disk0`; use `pmdcheck /Volumes/Disk0/HELLO.PMD` to exercise
-the supported validation path. `run /Volumes/Disk0/HELLO.PMD` reports that
-execution is unavailable.
+The desktop and terminal remain kernel-owned system components. A `.PMD`
+directory bundle is managed by the package commands, but automatic launch
+through its active-version metadata is not implemented.
 
-The provisional application address range starts at `0x00400000` and ends
-before `CONFIG_USER_SPACE_LIMIT`. It is a validation convention only, not a
-mapped or protected address space.
+## ELF support and commands
 
-## Freestanding SDK foundation
+The filename extension is a convention; the image itself must be a static
+ELF32/i386 executable. Dynamic linking, interpreters, writable-and-executable
+segments, unsupported program headers, invalid addresses, and malformed
+images are rejected.
 
-`apps/sdk/proos.h` defines the current `main(void)` entry convention and wrappers
-for the existing `SYS_WRITE` and `SYS_EXIT` syscall numbers. `apps/start.S`
-calls `pmd_start` from `apps/runtime.c`; it calls `main`, passes its return
-value to `pmd_exit`, then halts if the call returns. No hosted libc or C++
-runtime is linked. The syscall envelope mirrors the current kernel ABI; it must
-be versioned before being treated as a stable third-party ABI. File, allocator,
-window, and GUI-event syscalls are not implemented for native applications.
+- `pmdcheck <path.pmd>` validates a raw image without launching it.
+- `run <path.pmd|path.elf>` validates, loads, and starts a raw image in Ring 3.
 
-With an `i686-elf` GCC/binutils toolchain, the sample can be built without a
-hosted runtime:
+Both commands read through VFS and are therefore subject to its current
+small-file limit. `build/fat16.img` includes `HELLO.PMD`; the boot volume is
+mounted at `/Volumes/Disk0`.
+
+## Freestanding SDK
+
+`apps/sdk/proos.h` defines the current `main(void)` entry convention and
+wrappers for `SYS_WRITE` and `SYS_EXIT`. `apps/start.S` calls `pmd_start` from
+`apps/runtime.c`; it calls `main`, passes its return value to `pmd_exit`, then
+halts if that call returns. No hosted libc or C++ runtime is linked. The
+syscall envelope is an internal, versionless ABI and should not yet be treated
+as a stable third-party interface.
+
+With an `i686-elf` GCC/binutils toolchain, build the sample with:
 
 ```sh
 i686-elf-gcc -m32 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -Iapps -c apps/hello.c -o build/hello.o
@@ -60,10 +61,17 @@ i686-elf-gcc -m32 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -Iapps -
 i686-elf-ld -m elf_i386 -static -T apps/linker.ld -o build/hello.pmd build/hello_start.o build/hello_runtime.o build/hello.o
 ```
 
-The produced image is a build artifact, not proof of execution. A genuine
-runtime milestone still requires page tables and physical-frame ownership,
-per-process address spaces, ring transitions and TSS setup, a syscall stack and
-user-pointer copying, user exception termination, and end-to-end QEMU tests.
-The existing windowed terminal and compositor must remain kernel-owned; GUI
-services should be introduced through validated syscall or IPC interfaces
-after isolation exists.
+The linker places the image at `0x40000000`, matching the current user mapping.
+The sample is a raw executable image; it is not automatically packaged or
+launched by the package manager.
+
+## Package bundles
+
+The shell package manager accepts local `.PMD` directory bundles containing a
+`MANIFEST.INI`, an ELF entry image, and optional assets. It installs versioned
+copies under `/Volumes/Disk0/Apps` by default and validates the entry image.
+It can target another already-mounted VFS volume. Packages remain separate
+from raw `.pmd`/`.elf` images; see
+[native-packages.md](native-packages.md) for the bundle format and current
+limitations. An optional mounted volume can be selected for package
+installation, but physical partitions not mounted into VFS are unavailable.

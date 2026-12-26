@@ -50,6 +50,7 @@ void syscall_init(void);
 int syscall_register_handler(uint32_t number, syscall_handler_t handler, const char *name);
 int syscall_unregister_handler(uint32_t number);
 int syscall_validate_user_buffer(const void *ptr, size_t length);
+int syscall_validate_user_buffer_write(const void *ptr, size_t length);
 int syscall_validate_user_pointer(const void *ptr);
 
 #endif

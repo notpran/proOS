@@ -4,6 +4,7 @@
 #include "pit.h"
 #include "shell.h"
 #include "ui.h"
+#include "input.h"
 
 #define DESKTOP_COLOR 0x0018202Cu
 #define WINDOW_COLOR 0x00E5E7EBu
@@ -229,7 +230,8 @@ void gui_compositor_dispatch(const gui_event_t *event)
                                                    resize_window->min_height);
         }
     }
-    if (event && event->type == GUI_EVENT_MOUSE_BUTTON_DOWN && event->code == 1u)
+    if (event && event->type == GUI_EVENT_MOUSE_BUTTON_DOWN &&
+        event->code == GUI_MOUSE_BUTTON_CODE_LEFT)
     {
         if (gui_shell_dispatch(event, cursor_x, cursor_y))
         {
@@ -284,8 +286,22 @@ void gui_compositor_dispatch(const gui_event_t *event)
     }
     if (event && event->type == GUI_EVENT_MOUSE_MOVE)
         (void)gui_shell_dispatch(event, cursor_x, cursor_y);
-    if (event && event->type == GUI_EVENT_MOUSE_BUTTON_UP && event->code == 1u)
+    if (event && event->type == GUI_EVENT_MOUSE_BUTTON_UP &&
+        event->code == GUI_MOUSE_BUTTON_CODE_LEFT)
     {
+        /* The release packet's own delta arrives on this event (inputd sends
+         * MOVE first, and a MOVE with buttons==0 does not drag), so apply the
+         * final delta before committing the drag/resize. */
+        if (drag_window && drag_window->id != 0)
+            gui_window_move(drag_window, add_coordinate(drag_window->x, event->x),
+                            add_coordinate(drag_window->y, event->y));
+        if (resize_window && resize_window->id != 0)
+        {
+            resize_width = clamp_resize_dimension(add_coordinate(resize_width, event->x),
+                                                  resize_window->min_width);
+            resize_height = clamp_resize_dimension(add_coordinate(resize_height, event->y),
+                                                   resize_window->min_height);
+        }
         if (resize_window && resize_window->id != 0)
             gui_window_resize(resize_window, (uint32_t)resize_width, (uint32_t)resize_height);
         drag_window = NULL;

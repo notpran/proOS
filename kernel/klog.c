@@ -1,6 +1,7 @@
 #define KLOG_TAG "klog"
 
 #include "klog.h"
+#include "io.h"
 #include "string.h"
 #include "ipc.h"
 #include "service.h"
@@ -145,8 +146,40 @@ static void klog_reset_internal(void)
     }
 }
 
+#define KLOG_SERIAL_BASE 0x3F8u
+static int klog_serial_ready;
+static int klog_serial_guard;
+
+static void klog_serial_init(void)
+{
+    /* COM1, 115200 8n1, FIFO on. Lets headless QEMU runs capture the kernel
+     * log on -serial stdio/file instead of only in the VGA ring buffer. */
+    outb((uint16_t)(KLOG_SERIAL_BASE + 1u), 0x00u);
+    outb((uint16_t)(KLOG_SERIAL_BASE + 3u), 0x80u);
+    outb((uint16_t)(KLOG_SERIAL_BASE + 0u), 0x01u);
+    outb((uint16_t)(KLOG_SERIAL_BASE + 1u), 0x00u);
+    outb((uint16_t)(KLOG_SERIAL_BASE + 3u), 0x03u);
+    outb((uint16_t)(KLOG_SERIAL_BASE + 2u), 0xC7u);
+    outb((uint16_t)(KLOG_SERIAL_BASE + 4u), 0x0Bu);
+    klog_serial_ready = 1;
+}
+
+static void klog_serial_putc(char ch)
+{
+    uint32_t spins = 0;
+    if (!klog_serial_ready)
+        return;
+    while ((inb((uint16_t)(KLOG_SERIAL_BASE + 5u)) & 0x20u) == 0u)
+    {
+        if (++spins > 100000u)
+            return;
+    }
+    outb((uint16_t)KLOG_SERIAL_BASE, (uint8_t)ch);
+}
+
 void klog_init(void)
 {
+    klog_serial_init();
     uint32_t flags = save_and_cli();
     klog_reset_internal();
     klog_current_level = CONFIG_KLOG_DEFAULT_LEVEL;
@@ -489,6 +522,30 @@ void klog_emit_tagged(const char *module, int level, const char *message)
     char module_copy[CONFIG_KLOG_MODULE_NAME_LEN];
     klog_store_entry(tag, level, message, seq_value, text_copy, module_copy);
     restore_flags(flags);
+
+    if (!klog_serial_guard)
+    {
+        char line[CONFIG_KLOG_ENTRY_LEN + CONFIG_KLOG_MODULE_NAME_LEN + 48];
+        size_t pos = 0;
+        klog_serial_guard = 1;
+        append_char(line, &pos, sizeof(line), '[');
+        append_u32(line, &pos, sizeof(line), seq_value);
+        append_char(line, &pos, sizeof(line), ']');
+        append_char(line, &pos, sizeof(line), ' ');
+        append_level_name(line, &pos, sizeof(line), level);
+        append_char(line, &pos, sizeof(line), ' ');
+        append_char(line, &pos, sizeof(line), '(');
+        append_text(line, &pos, sizeof(line), module_copy);
+        append_char(line, &pos, sizeof(line), ')');
+        append_char(line, &pos, sizeof(line), ':');
+        append_char(line, &pos, sizeof(line), ' ');
+        append_text(line, &pos, sizeof(line), text_copy);
+        line[pos] = '\0';
+        for (size_t i = 0; i < pos; ++i)
+            klog_serial_putc(line[i]);
+        klog_serial_putc('\n');
+        klog_serial_guard = 0;
+    }
 
     klog_publish_channel(seq_value, (uint8_t)level, module_copy, text_copy);
     if (proc_sink_enabled)

@@ -49,7 +49,7 @@ int gui_desktop_run_input_event(const gui_input_event_t *input)
         return -1;
     if ((input->type == GUI_INPUT_MOUSE_BUTTON_DOWN ||
          input->type == GUI_INPUT_MOUSE_BUTTON_UP) &&
-        (input->code == 0 || input->code > 4u))
+        (input->code == 0 || input->code > GUI_MOUSE_BUTTON_COUNT))
         return -1;
     if (input->type == GUI_INPUT_KEY_DOWN && input->code == GUI_KEY_ESCAPE)
     {

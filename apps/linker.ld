@@ -9,7 +9,7 @@ PHDRS
 
 SECTIONS
 {
-    . = 0x00400000;
+    . = 0x40000000;
 
     .text :
     {

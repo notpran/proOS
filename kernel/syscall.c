@@ -6,6 +6,7 @@
 #include "ipc.h"
 #include "service.h"
 #include "sync.h"
+#include "paging.h"
 
 #include "config.h"
 
@@ -38,6 +39,10 @@ int syscall_validate_user_pointer(const void *ptr)
     uintptr_t addr = (uintptr_t)ptr;
     if (addr == 0)
         return 0;
+    struct process *proc = process_current();
+    if (proc && proc->native_user_mode)
+        return paging_user_range_accessible(&proc->address_space,
+                                            (uint32_t)addr, 1, 0);
     if (addr >= CONFIG_USER_SPACE_LIMIT)
         return 0;
     return 1;
@@ -47,15 +52,40 @@ int syscall_validate_user_buffer(const void *ptr, size_t length)
 {
     if (length == 0)
         return 1;
-    if (!syscall_validate_user_pointer(ptr))
-        return 0;
-
     uintptr_t addr = (uintptr_t)ptr;
-    if (addr + length < addr)
+    if (addr == 0 || addr + length < addr)
         return 0;
-    if ((addr + length) >= CONFIG_USER_SPACE_LIMIT)
+    struct process *proc = process_current();
+    if (proc && proc->native_user_mode)
+    {
+        if (addr > UINT32_MAX)
+            return 0;
+        return paging_user_range_accessible(&proc->address_space,
+                                            (uint32_t)addr,
+                                            (uint32_t)length, 0);
+    }
+    if (addr + length > CONFIG_USER_SPACE_LIMIT)
         return 0;
     return 1;
+}
+
+int syscall_validate_user_buffer_write(const void *ptr, size_t length)
+{
+    if (length == 0)
+        return 1;
+    uintptr_t addr = (uintptr_t)ptr;
+    if (addr == 0 || addr + length < addr)
+        return 0;
+    struct process *proc = process_current();
+    if (proc && proc->native_user_mode)
+    {
+        if (addr > UINT32_MAX)
+            return 0;
+        return paging_user_range_accessible(&proc->address_space,
+                                            (uint32_t)addr,
+                                            (uint32_t)length, 1);
+    }
+    return addr + length <= CONFIG_USER_SPACE_LIMIT;
 }
 
 static int32_t sys_write_handler(struct syscall_envelope *msg)
@@ -67,6 +97,9 @@ static int32_t sys_write_handler(struct syscall_envelope *msg)
     size_t len = (size_t)msg->args[1];
     if (len == 0)
         return 0;
+    struct process *proc = process_current();
+    if (proc && proc->native_user_mode && len > 4096u)
+        return -1;
     if (!syscall_validate_user_buffer(buf, len))
         return -1;
 
@@ -140,7 +173,7 @@ static int32_t sys_ipc_recv_handler(struct syscall_envelope *msg)
     size_t max = (size_t)msg->args[2];
     uint32_t flags = (msg->argc >= 4) ? msg->args[3] : 0u;
 
-    if (max > 0 && !syscall_validate_user_buffer(buffer, max))
+    if (max > 0 && !syscall_validate_user_buffer_write(buffer, max))
         return -1;
 
     size_t scratch_cap = (max > CONFIG_MSG_DATA_MAX) ? CONFIG_MSG_DATA_MAX : max;
@@ -175,7 +208,9 @@ static int32_t sys_ipc_share_handler(struct syscall_envelope *msg)
 
     if (pages == 0)
         return -1;
-    if (!syscall_validate_user_pointer(addr))
+    struct process *proc = process_current();
+    if ((proc && proc->native_user_mode) ||
+        !syscall_validate_user_pointer(addr))
         return -1;
 
     uintptr_t end_addr = (uintptr_t)addr + (pages * (size_t)CONFIG_IPC_PAGE_SIZE);
@@ -247,7 +282,7 @@ static int32_t sys_recv_handler(struct syscall_envelope *msg)
     struct ipc_message *user_message = (struct ipc_message *)(uintptr_t)msg->args[1];
     uint32_t flags = msg->args[2];
 
-    if (!syscall_validate_user_buffer(user_message, sizeof(struct ipc_message)))
+    if (!syscall_validate_user_buffer_write(user_message, sizeof(struct ipc_message)))
         return -1;
 
     struct ipc_message request;
@@ -255,7 +290,8 @@ static int32_t sys_recv_handler(struct syscall_envelope *msg)
 
     void *user_buffer = request.data;
     size_t user_capacity = request.size;
-    if (user_buffer && user_capacity > 0 && !syscall_validate_user_buffer(user_buffer, user_capacity))
+    if (user_buffer && user_capacity > 0 &&
+        !syscall_validate_user_buffer_write(user_buffer, user_capacity))
         return -1;
 
     struct process *proc = process_current();
@@ -430,6 +466,14 @@ static int32_t sys_sem_post_handler(struct syscall_envelope *msg)
 
 static int32_t syscall_invoke(struct syscall_envelope *msg)
 {
+    struct process *proc = process_current();
+    if (proc && proc->native_user_mode &&
+        msg->number != SYS_WRITE &&
+        msg->number != SYS_YIELD &&
+        msg->number != SYS_EXIT &&
+        msg->number != SYS_SLEEP)
+        return -1;
+
     if (msg->number >= SYSCALL_TABLE_SIZE)
         return -1;
 
@@ -509,7 +553,7 @@ void syscall_init(void)
 void syscall_handler(struct regs *frame)
 {
     struct syscall_envelope *message = (struct syscall_envelope *)frame->eax;
-    if (!syscall_validate_user_buffer(message, sizeof(struct syscall_envelope)))
+    if (!syscall_validate_user_buffer_write(message, sizeof(struct syscall_envelope)))
     {
         frame->eax = (uint32_t)-1;
         return;

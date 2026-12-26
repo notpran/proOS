@@ -21,6 +21,11 @@ static int paging_ready;
 static int large_pages_enabled;
 static uint32_t *active_page_directory;
 
+static void invalidate_page(uint32_t address)
+{
+    __asm__ __volatile__("invlpg (%0)" : : "r"((uintptr_t)address) : "memory");
+}
+
 static int cpu_supports_large_pages(void)
 {
     uint32_t eax = 1u;
@@ -177,10 +182,15 @@ int paging_map_user_page(struct paging_address_space *space, uint32_t virtual_ad
         return -1;
 
     uint32_t index = (virtual_address - PAGING_USER_BASE) / PAGING_PAGE_SIZE;
+    if (space->user_page_table[index] & PAGE_USER)
+        return -1;
+
     uint32_t flags = PAGE_PRESENT | PAGE_USER;
     if (writable)
         flags |= PAGE_WRITABLE;
     space->user_page_table[index] = (physical_address & PAGE_ADDRESS_MASK) | flags;
+    if (space->page_directory == active_page_directory)
+        invalidate_page(virtual_address);
     return 0;
 }
 
@@ -193,7 +203,42 @@ int paging_unmap_user_page(struct paging_address_space *space, uint32_t virtual_
         return -1;
 
     uint32_t index = (virtual_address - PAGING_USER_BASE) / PAGING_PAGE_SIZE;
+    if (!(space->user_page_table[index] & PAGE_USER))
+        return -1;
+
     space->user_page_table[index] =
         virtual_address | PAGE_PRESENT | PAGE_WRITABLE;
+    if (space->page_directory == active_page_directory)
+        invalidate_page(virtual_address);
     return 0;
+}
+
+int paging_user_range_accessible(const struct paging_address_space *space,
+                                 uint32_t address, uint32_t length, int writable)
+{
+    if (!space || !space->page_directory || !space->user_page_table)
+        return 0;
+    if (length == 0)
+        return 1;
+    if (address < PAGING_USER_BASE ||
+        address >= PAGING_USER_BASE + PAGING_USER_REGION_SIZE ||
+        length > PAGING_USER_BASE + PAGING_USER_REGION_SIZE - address)
+        return 0;
+
+    uint32_t end = address + length;
+    uint32_t page = address & ~(PAGING_PAGE_SIZE - 1u);
+    uint32_t last_page = (end - 1u) & ~(PAGING_PAGE_SIZE - 1u);
+    for (;;)
+    {
+        uint32_t index = (page - PAGING_USER_BASE) / PAGING_PAGE_SIZE;
+        uint32_t entry = space->user_page_table[index];
+        if ((entry & (PAGE_PRESENT | PAGE_USER)) !=
+                (PAGE_PRESENT | PAGE_USER) ||
+            (writable && !(entry & PAGE_WRITABLE)))
+            return 0;
+        if (page == last_page)
+            break;
+        page += PAGING_PAGE_SIZE;
+    }
+    return 1;
 }

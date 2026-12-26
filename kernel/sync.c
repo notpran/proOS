@@ -9,6 +9,7 @@ struct sync_mutex
 {
     int used;
     int locked;
+    int depth;
     pid_t owner;
     pid_t waiters[CONFIG_SYNC_MAX_WAITERS];
     uint8_t wait_count;
@@ -65,6 +66,7 @@ void sync_init(void)
     {
         mutexes[i].used = 0;
         mutexes[i].locked = 0;
+        mutexes[i].depth = 0;
         mutexes[i].owner = -1;
         mutexes[i].wait_count = 0;
     }
@@ -87,6 +89,7 @@ int sync_mutex_create(void)
         {
             mutexes[i].used = 1;
             mutexes[i].locked = 0;
+            mutexes[i].depth = 0;
             mutexes[i].owner = -1;
             mutexes[i].wait_count = 0;
             spinlock_unlock_irqrestore(&sync_lock, flags);
@@ -124,6 +127,7 @@ int sync_mutex_lock(int id)
         if (!mtx->locked)
         {
             mtx->locked = 1;
+            mtx->depth = 1;
             mtx->owner = self;
             spinlock_unlock_irqrestore(&sync_lock, flags);
             return 0;
@@ -131,6 +135,9 @@ int sync_mutex_lock(int id)
 
         if (mtx->owner == self)
         {
+            /* Recursive lock by the owner: count it so a matching number of
+             * unlocks is required before the mutex is released. */
+            mtx->depth += 1;
             spinlock_unlock_irqrestore(&sync_lock, flags);
             return 0;
         }
@@ -166,11 +173,19 @@ int sync_mutex_unlock(int id)
         return -1;
     }
 
+    mtx->depth -= 1;
+    if (mtx->depth > 0)
+    {
+        spinlock_unlock_irqrestore(&sync_lock, flags);
+        return 0;
+    }
+
     if (mtx->wait_count > 0)
     {
         wake_pid = dequeue_waiter(mtx->waiters, &mtx->wait_count);
         mtx->owner = wake_pid;
         mtx->locked = 1;
+        mtx->depth = 1;
     }
     else
     {
@@ -269,13 +284,14 @@ int sync_semaphore_post(int id)
         return -1;
     }
 
+    /* Always increment: waiters re-check the count when woken and decrement
+     * it themselves. The old handoff (wake without incrementing) lost the
+     * wakeup -- the woken waiter saw count==0 and blocked again forever. */
+    if (sem->count < 1000000)
+        sem->count += 1;
     if (sem->wait_count > 0)
     {
         wake_pid = dequeue_waiter(sem->waiters, &sem->wait_count);
-    }
-    else
-    {
-        sem->count += 1;
     }
 
     spinlock_unlock_irqrestore(&sync_lock, flags);

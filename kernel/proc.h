@@ -10,6 +10,8 @@
 #include "ipc_types.h"
 #include "paging.h"
 
+struct pmd_loaded_image;
+
 #define MAX_PROCS       CONFIG_MAX_PROCS
 #define PROC_STACK_SIZE CONFIG_PROC_STACK_SIZE
 
@@ -111,6 +113,8 @@ struct process
     struct ipc_share_link ipc_shares[CONFIG_IPC_MAX_SHARED_PER_PROC];
     uint8_t ipc_share_count;
     struct paging_address_space address_space;
+    struct pmd_loaded_image *pmd_image;
+    uint8_t native_user_mode;
     uid_t owner_uid;
     gid_t owner_gid;
     uint32_t owner_permissions;
@@ -144,6 +148,7 @@ struct process_info
 void process_system_init(void);
 int process_create(void (*entry)(void), size_t stack_size);
 int process_create_kernel(void (*entry)(void), size_t stack_size);
+int process_create_pmd(const void *image, size_t image_size);
 void process_yield(void);
 void process_exit(int code);
 void process_block_current(void);

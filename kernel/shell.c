@@ -15,6 +15,7 @@
 #include "module.h"
 #include "memory.h"
 #include "pmd.h"
+#include "pmd_package.h"
 #include "power.h"
 #include "devmgr.h"
 #include "debug.h"
@@ -1159,8 +1160,9 @@ static void command_help(void)
     vga_write_line("  mount - list active mounts");
     vga_write_line("  mod    - module control (list/load/unload .kmd)");
     vga_write_line("  pmdcheck <file.pmd> - validate a static ELF32 application image");
-    vga_write_line("  run <file.pmd> - validate an image; execution is unavailable");
-    vga_write_line("  mouse [sensitivity <1-8>] - tune mouse movement");
+    vga_write_line("  run <file.pmd|file.elf> - run a static ELF32 application in Ring 3");
+    vga_write_line("  pkg list [volume] | pkg install <bundle> [volume] | pkg update <bundle-or-repo> [volume]");
+    vga_write_line("  mouse sensitivity <1-8>|ps2 [1-8|default] - tune mouse movement");
     vga_write_line("  net    - networking utilities");
     vga_write_line("  gfx    - draw compositor demo");
     vga_write_line("  gui    - inspect GUI state or redraw");
@@ -1188,6 +1190,18 @@ static int shell_has_pmd_extension(const char *path)
            (extension[1] == 'p' || extension[1] == 'P') &&
            (extension[2] == 'm' || extension[2] == 'M') &&
            (extension[3] == 'd' || extension[3] == 'D');
+}
+
+static int shell_has_elf_extension(const char *path)
+{
+    size_t length = str_len(path);
+    if (length < 4)
+        return 0;
+    const char *extension = path + length - 4;
+    return extension[0] == '.' &&
+           (extension[1] == 'e' || extension[1] == 'E') &&
+           (extension[2] == 'l' || extension[2] == 'L') &&
+           (extension[3] == 'f' || extension[3] == 'F');
 }
 
 static int command_pmdcheck(const char *argument)
@@ -1231,15 +1245,161 @@ static int command_pmdcheck(const char *argument)
     }
 
     vga_write_line("pmdcheck: valid static ELF32/i386 image.");
-    vga_write_line("Image validation only; execution and Ring 3 isolation are not implemented.");
     kfree(image);
     return 0;
 }
 
 static void command_run_pmd(const char *argument)
 {
-    if (command_pmdcheck(argument) == 0)
-        vga_write_line("run: refusing to execute; user-mode isolation and safe process cleanup are not implemented.");
+    const char *path = skip_spaces(argument ? argument : "");
+    char absolute[VFS_MAX_PATH];
+    const char *resolved = resolve_absolute_path(path, absolute, sizeof(absolute));
+    if (!resolved ||
+        (!shell_has_pmd_extension(resolved) && !shell_has_elf_extension(resolved)))
+    {
+        vga_write_line("Usage: run <file.pmd|file.elf>");
+        return;
+    }
+
+    uint8_t *image = (uint8_t *)kalloc(VFS_INLINE_CAP + 1u);
+    if (!image)
+    {
+        vga_write_line("run: insufficient memory.");
+        return;
+    }
+
+    int length = vfs_read_path(resolved, (char *)image, VFS_INLINE_CAP + 1u);
+    if (length < 0 || (size_t)length >= VFS_INLINE_CAP)
+    {
+        vga_write_line("run: unable to read image or image exceeds the VFS limit.");
+        kfree(image);
+        return;
+    }
+
+    struct pmd_image_info info;
+    if (pmd_validate_elf32(image, (size_t)length, &info) < 0)
+    {
+        vga_write_line("run: invalid or unsupported ELF32/i386 executable.");
+        kfree(image);
+        return;
+    }
+
+    int pid = process_create_pmd(image, (size_t)length);
+    kfree(image);
+    if (pid < 0)
+    {
+        vga_write_line("run: failed to load or start the application.");
+        return;
+    }
+
+    (void)pid;
+    vga_write_line("run: started Ring 3 application.");
+}
+
+static void command_pkg(const char *arguments)
+{
+    char operation[16];
+    char path[VFS_MAX_PATH];
+    char absolute[VFS_MAX_PATH];
+    char volume[VFS_MAX_PATH];
+    char absolute_volume[VFS_MAX_PATH];
+    size_t operation_length = 0;
+
+    const char *cursor = skip_spaces(arguments ? arguments : "");
+    while (cursor[operation_length] && cursor[operation_length] != ' ' &&
+           operation_length + 1u < sizeof(operation))
+    {
+        operation[operation_length] = cursor[operation_length];
+        ++operation_length;
+    }
+    operation[operation_length] = '\0';
+    cursor = skip_spaces(cursor + operation_length);
+
+    if (shell_str_equals(operation, "list"))
+    {
+        const char *volume_mount = NULL;
+        if (*cursor)
+        {
+            size_t volume_length = 0;
+            while (cursor[volume_length] && cursor[volume_length] != ' ' &&
+                   volume_length + 1u < sizeof(volume))
+            {
+                volume[volume_length] = cursor[volume_length];
+                ++volume_length;
+            }
+            volume[volume_length] = '\0';
+            if (volume_length == 0 || *skip_spaces(cursor + volume_length))
+            {
+                vga_write_line("Usage: pkg list [/Volumes/DiskN]");
+                return;
+            }
+            volume_mount = resolve_absolute_path(volume, absolute_volume,
+                                                 sizeof(absolute_volume));
+            if (!volume_mount)
+            {
+                vga_write_line("pkg: invalid volume mount path.");
+                return;
+            }
+        }
+        pmd_package_list(volume_mount);
+        return;
+    }
+    if (!shell_str_equals(operation, "install") &&
+        !shell_str_equals(operation, "update"))
+    {
+        vga_write_line("Usage: pkg list [/Volumes/DiskN] | pkg install <bundle> [/Volumes/DiskN] | pkg update <bundle-or-repository> [/Volumes/DiskN]");
+        return;
+    }
+
+    size_t path_length = 0;
+    while (cursor[path_length] && cursor[path_length] != ' ' &&
+           path_length + 1u < sizeof(path))
+    {
+        path[path_length] = cursor[path_length];
+        ++path_length;
+    }
+    path[path_length] = '\0';
+    if (path_length == 0)
+    {
+        vga_write_line("pkg: provide a bundle or repository path.");
+        return;
+    }
+
+    const char *resolved = resolve_absolute_path(path, absolute, sizeof(absolute));
+    if (!resolved)
+    {
+        vga_write_line("pkg: invalid path.");
+        return;
+    }
+    cursor = skip_spaces(cursor + path_length);
+    const char *volume_mount = NULL;
+    if (*cursor)
+    {
+        size_t volume_length = 0;
+        while (cursor[volume_length] && cursor[volume_length] != ' ' &&
+               volume_length + 1u < sizeof(volume))
+        {
+            volume[volume_length] = cursor[volume_length];
+            ++volume_length;
+        }
+        volume[volume_length] = '\0';
+        if (volume_length == 0 || *skip_spaces(cursor + volume_length))
+        {
+            vga_write_line("pkg: expected one optional volume mount path.");
+            return;
+        }
+        volume_mount = resolve_absolute_path(volume, absolute_volume,
+                                             sizeof(absolute_volume));
+        if (!volume_mount)
+        {
+            vga_write_line("pkg: invalid volume mount path.");
+            return;
+        }
+    }
+    if (shell_str_equals(operation, "install"))
+        pmd_package_install(resolved, volume_mount);
+    else
+        pmd_package_update(resolved, volume_mount);
 }
 
 static void command_clear(void)
@@ -3247,12 +3407,42 @@ static void command_mouse(const char *args)
     if (!shell_str_starts_with(setting, "sensitivity") ||
         (setting[11] != '\0' && setting[11] != ' ' && setting[11] != '\t'))
     {
-        vga_write_line("Usage: mouse [sensitivity <1-8>]");
+        vga_write_line("Usage: mouse [sensitivity <1-8>|ps2 [1-8|default]]");
         return;
     }
 
     const char *number = skip_spaces(setting + 11);
     int sensitivity;
+    if (shell_str_starts_with(number, "ps2") &&
+        (number[3] == '\0' || number[3] == ' ' || number[3] == '\t'))
+    {
+        number = skip_spaces(number + 3);
+        if (*number == '\0')
+        {
+            vga_write("PS/2 mouse sensitivity: ");
+            write_u64((uint64_t)inputd_mouse_sensitivity_get_for(INPUTD_MOUSE_DEVICE_PS2),
+                      value);
+            vga_write_line(value);
+            return;
+        }
+        if (shell_str_equals(number, "default"))
+        {
+            inputd_mouse_sensitivity_set_for(INPUTD_MOUSE_DEVICE_PS2, 0);
+            vga_write_line("PS/2 mouse sensitivity now follows the default.");
+            return;
+        }
+        if (!parse_positive_int(number, &sensitivity) ||
+            inputd_mouse_sensitivity_set_for(INPUTD_MOUSE_DEVICE_PS2,
+                                             sensitivity) < 0)
+        {
+            vga_write_line("PS/2 mouse sensitivity must be 1 to 8, or 'default'.");
+            return;
+        }
+        vga_write("PS/2 mouse sensitivity set to ");
+        write_u64((uint64_t)sensitivity, value);
+        vga_write_line(value);
+        return;
+    }
     if (!parse_positive_int(number, &sensitivity) ||
         inputd_mouse_sensitivity_set(sensitivity) < 0)
     {
@@ -4106,6 +4296,10 @@ static void shell_execute(char *line)
     else if (shell_str_equals(cursor, "pmdcheck") || shell_str_starts_with(cursor, "pmdcheck "))
     {
         command_pmdcheck(shell_str_equals(cursor, "pmdcheck") ? "" : cursor + 9);
+    }
+    else if (shell_str_equals(cursor, "pkg") || shell_str_starts_with(cursor, "pkg "))
+    {
+        command_pkg(shell_str_equals(cursor, "pkg") ? "" : cursor + 4);
     }
     else if (shell_str_equals(cursor, "run") || shell_str_starts_with(cursor, "run "))
     {

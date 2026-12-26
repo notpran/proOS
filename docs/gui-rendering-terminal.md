@@ -10,11 +10,11 @@ input, close, and resize through the window event callback. The compositor
 positions and clips the surface and renders the title bar and window controls.
 Moving a window changes only its screen position; its surface remains intact.
 
-The terminal is a standalone module in `gui/terminal.c`. The desktop opens it
-at startup, and the third dock item reopens it after closing or restores it if
-minimized. Closing destroys the window surface and a later launch creates a
-fresh terminal instance. Only the focused, visible, non-minimized window
-receives keyboard events.
+The terminal is a standalone module in `gui/terminal.c`. It opens from the
+third dock item and restores if minimized. The desktop does not open demo
+windows at startup. Closing the terminal destroys its window surface and a
+later launch creates a fresh terminal instance. Only the focused, visible,
+non-minimized window receives keyboard events.
 
 ## Reusable interface renderer
 

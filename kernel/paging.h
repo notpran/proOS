@@ -21,5 +21,7 @@ void paging_address_space_destroy(struct paging_address_space *space);
 int paging_map_user_page(struct paging_address_space *space, uint32_t virtual_address,
                          uint32_t physical_address, int writable);
 int paging_unmap_user_page(struct paging_address_space *space, uint32_t virtual_address);
+int paging_user_range_accessible(const struct paging_address_space *space,
+                                 uint32_t address, uint32_t length, int writable);
 
 #endif
