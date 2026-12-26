@@ -1,18 +1,56 @@
 BUILD_DIR := build
 NASM := nasm
-CROSS_PREFIX := /c/devtools/i686-elf-tools-windows/bin/
 TARGET := i686-elf
-CC := clang
-AS := $(CROSS_PREFIX)i686-elf-as.exe
-LD := i686-elf-ld
-OBJCOPY := i686-elf-objcopy
-HOST_CC := clang
 
-CFLAGS := --target=$(TARGET) -B$(CROSS_PREFIX) -ffreestanding -fno-stack-protector -fno-builtin -mno-sse -mno-sse2 -msoft-float -Wall -Iinclude -Wextra -std=gnu99 -m32 -I kernel -I gui
+# Detect operating system so the same Makefile works on Windows and Linux.
+UNAME_S := $(shell uname -s 2>/dev/null || echo Unknown)
+ifeq ($(findstring MINGW,$(UNAME_S)),MINGW)
+    OS := Windows
+endif
+ifeq ($(findstring MSYS,$(UNAME_S)),MSYS)
+    OS := Windows
+endif
+ifeq ($(findstring CYGWIN,$(UNAME_S)),CYGWIN)
+    OS := Windows
+endif
+ifeq ($(UNAME_S),Linux)
+    OS := Linux
+endif
+ifeq ($(OS),)
+    OS := $(UNAME_S)
+endif
+
+# Executable extension for host tools.
+ifeq ($(OS),Windows)
+    EXEEXT := .exe
+else
+    EXEEXT :=
+endif
+
+# Toolchain configuration per operating system.
+# Override any of these from the environment if your paths differ.
+ifeq ($(OS),Windows)
+    CROSS_PREFIX := /c/devtools/i686-elf-tools-windows/bin/
+    CC := $(CROSS_PREFIX)clang$(EXEEXT)
+    AS := $(CROSS_PREFIX)i686-elf-as$(EXEEXT)
+    LD := $(CROSS_PREFIX)i686-elf-ld$(EXEEXT)
+    OBJCOPY := $(CROSS_PREFIX)i686-elf-objcopy$(EXEEXT)
+    HOST_CC := clang$(EXEEXT)
+    export PATH := /c/i386-elf-binutils:$(PATH)
+else
+    CROSS_PREFIX :=
+    CC := clang --target=$(TARGET)
+    AS := as
+    LD := ld -m elf_i386
+    OBJCOPY := objcopy
+    HOST_CC := clang
+endif
+
+CFLAGS := --target=$(TARGET) $(if $(CROSS_PREFIX),-B$(CROSS_PREFIX)) -ffreestanding -fno-stack-protector -fno-builtin -mno-sse -mno-sse2 -msoft-float -Wall -Iinclude -Wextra -std=gnu99 -m32 -I kernel -I gui
 ASM_CPP_FLAGS := --target=$(TARGET) -m32 -x assembler-with-cpp -Iinclude -I kernel -I gui
 ASFLAGS := --32
 MODULE_CFLAGS := $(CFLAGS) -DMODULE_BUILD
-LDFLAGS := -nostdlib -Iinclude -m elf_i386 -T kernel/link.ld
+LDFLAGS := -nostdlib -Iinclude $(if $(CROSS_PREFIX),-m elf_i386) -T kernel/link.ld
 
 .DEFAULT_GOAL := all
 
@@ -22,7 +60,7 @@ KERNEL_ELF := $(BUILD_DIR)/kernel.elf
 KERNEL_BIN := $(BUILD_DIR)/kernel.bin
 DISK_IMG := $(BUILD_DIR)/proos.img
 ISO_IMG := $(BUILD_DIR)/proos.iso
-FAT16_IMG_TOOL := $(BUILD_DIR)/fat16_image.exe
+FAT16_IMG_TOOL := $(BUILD_DIR)/fat16_image$(EXEEXT)
 FAT16_IMG := $(BUILD_DIR)/fat16.img
 FAT16_SECTORS := 128
 STAGE2_SECTORS := 4
@@ -182,7 +220,7 @@ $(KERNEL_BIN): $(KERNEL_ELF) | $(BUILD_DIR)
 	$(OBJCOPY) -O binary $< $@
 
 $(FAT16_IMG_TOOL): kernel/fat16_image.c | $(BUILD_DIR)
-	$(HOST_CC) -DFAT16_IMAGE_STANDALONE -I /ucrt64/include/c++/v1/ -o $@ $<
+	$(HOST_CC) -DFAT16_IMAGE_STANDALONE -o $@ $<
 
 $(FAT16_IMG): $(FAT16_IMG_TOOL) $(DISK_MODULE_MODS) | $(BUILD_DIR)
 	$< $@
