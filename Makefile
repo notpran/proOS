@@ -1,9 +1,9 @@
 BUILD_DIR := build
 NASM := nasm
-CROSS_PREFIX := 
+CROSS_PREFIX := /c/i386-elf-binutils/
 TARGET := i686-elf
-CC := clang --target=i686-elf
-AS := i686-elf-as
+CC := $(CROSS_PREFIX)clang.exe
+AS := $(CROSS_PREFIX)i686-elf-as.exe
 LD := i686-elf-ld
 OBJCOPY := i686-elf-objcopy
 HOST_CC := clang
@@ -102,7 +102,7 @@ GUI_OBJS := $(BUILD_DIR)/gui/graphics.o \
 
 KERNEL_OBJS += $(GUI_OBJS)
 
-#export PATH := /c/i386-elf-binutils:$(PATH)
+export PATH := /c/i386-elf-binutils:$(PATH)
 MODULE_EXT := kmd
 MODULES := fs ps2kbd ps2mouse pit rtc biosdisk ata time
 MODULE_OBJS := $(addprefix $(BUILD_DIR)/modules/, $(addsuffix _module.o, $(MODULES)))
@@ -180,7 +180,7 @@ $(KERNEL_BIN): $(KERNEL_ELF) | $(BUILD_DIR)
 	$(OBJCOPY) -O binary $< $@
 
 $(FAT16_IMG_TOOL): kernel/fat16_image.c | $(BUILD_DIR)
-	$(HOST_CC) -DFAT16_IMAGE_STANDALONE  -o $@ $<
+	$(HOST_CC) -DFAT16_IMAGE_STANDALONE -I /ucrt64/include/c++/v1/ -o $@ $<
 
 $(FAT16_IMG): $(FAT16_IMG_TOOL) $(DISK_MODULE_MODS) | $(BUILD_DIR)
 	$< $@
@@ -200,10 +200,10 @@ $(ISO_IMG): $(DISK_IMG)
 iso: $(ISO_IMG)
 
 run-qemu: $(DISK_IMG)
-	GDK_BACKEND=x11 qemu-system-i386 -vga qxl -drive format=raw,file=$(DISK_IMG)
+	qemu-system-i386 -drive format=raw,file=$(DISK_IMG)
 
 run-debug: $(DISK_IMG)
-	GDK_BACKEND=x11 qemu-system-i386 -vga qxl -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
+	qemu-system-i386 -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
 
 clean:
 	rm -rf $(BUILD_DIR)
