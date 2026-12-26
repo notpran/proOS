@@ -78,7 +78,7 @@ DISK_IMG := $(BUILD_DIR)/proos.img
 ISO_IMG := $(BUILD_DIR)/proos.iso
 FAT16_IMG_TOOL := $(BUILD_DIR)/fat16_image$(EXEEXT)
 FAT16_IMG := $(BUILD_DIR)/fat16.img
-FAT16_SECTORS := 128
+FAT16_SECTORS := 512
 STAGE2_SECTORS := 4
 # Reserve enough space for the kernel binary (currently ~245 KiB).
 # Keep headroom so stage2 never truncates the loaded kernel.

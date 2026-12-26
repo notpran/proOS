@@ -5,7 +5,7 @@
 #include <sys/stat.h>
 
 #define SECTOR_SIZE 512
-#define TOTAL_SECTORS 128
+#define TOTAL_SECTORS 512
 #define RESERVED_SECTORS 1
 #define FAT_COUNT 1
 #define ROOT_ENTRIES 64
