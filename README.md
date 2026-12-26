@@ -39,7 +39,7 @@ Outputs land in `build/`:
 - `proos.img` – bootable raw disk image
 - `kernel.elf` / `kernel.bin` – linked kernel artifacts
 - `mbr.bin`, `stage2.bin` – boot stages
-- `fat16.img` – 16 KB read-only FAT16 volume preloaded with `readme.txt`
+- `fat16.img` – FAT16 volume preloaded with `readme.txt` and `HELLO.PMD`
 
 Create an ISO (requires `xorriso`):
 

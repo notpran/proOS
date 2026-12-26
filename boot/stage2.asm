@@ -28,7 +28,10 @@ ORG 0x7E00
 
 %define FAT16_TEMP_SEG      0x9000
 %define FAT16_TEMP_ADDR     0x00090000
-%define FAT16_DEST_ADDR     0x00200000
+; Must sit above the kernel's __bss_end (crt0 zeroes BSS on entry; it was
+; ~0x2392BF and previously swallowed the image at 0x200000) and below the
+; early stack (PM_STACK_TOP) and the kernel heap at 0x300000.
+%define FAT16_DEST_ADDR     0x00280000
 %define FAT16_SIZE_BYTES    (FAT16_SECTORS * 512)
 %define FAT16_START_SECTOR  (KERNEL_START_SECTOR + KERNEL_SECTORS)
 
@@ -362,11 +365,13 @@ pm_entry:
 
     mov dword [BOOT_INFO_ADDR + 4], 1        ; version
 
-    cmp byte [vbe_available], 1
-    jne .skip_vbe_info
-
+    ; Magic must be set unconditionally: the FAT/font/boot_drive fields
+    ; below are valid even when VBE failed to initialise.
     mov eax, BOOT_INFO_MAGIC
     mov [BOOT_INFO_ADDR + 0], eax
+
+    cmp byte [vbe_available], 1
+    jne .skip_vbe_info
 
     mov eax, [vbe_fb_ptr]
     mov [BOOT_INFO_ADDR + 8], eax

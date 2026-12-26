@@ -17,6 +17,9 @@
 #define FONT_SOURCE_SECONDARY "assets/font.bdf"
 #define FONT_SOURCE_PSF "font.psf"
 #define FONT_SOURCE_PSF_FALLBACK "assets/font_256.psf"
+#define TEST_PMD_CODE_OFFSET 0x100u
+#define TEST_PMD_DATA_OFFSET 0x200u
+#define TEST_PMD_IMAGE_CAPACITY (TEST_PMD_DATA_OFFSET + 128u)
 
 static uint8_t image[TOTAL_SECTORS * SECTOR_SIZE];
 static uint8_t *fat_area = NULL;
@@ -26,6 +29,83 @@ static uint16_t next_cluster = 2;
 static uint16_t max_clusters = 0;
 static uint32_t cluster_bytes = 0;
 static int root_entries_used = 0;
+
+static void put_le16(uint8_t *buffer, size_t offset, uint16_t value)
+{
+    buffer[offset] = (uint8_t)value;
+    buffer[offset + 1] = (uint8_t)(value >> 8);
+}
+
+static void put_le32(uint8_t *buffer, size_t offset, uint32_t value)
+{
+    buffer[offset] = (uint8_t)value;
+    buffer[offset + 1] = (uint8_t)(value >> 8);
+    buffer[offset + 2] = (uint8_t)(value >> 16);
+    buffer[offset + 3] = (uint8_t)(value >> 24);
+}
+
+static uint32_t build_test_pmd(uint8_t *buffer, size_t capacity)
+{
+    static const uint8_t code[] = {
+        0xB8, 0x00, 0x10, 0x40, 0x00, 0xCD, 0x80,
+        0xB8, 0x20, 0x10, 0x40, 0x00, 0xCD, 0x80,
+        0xF4, 0xEB, 0xFD
+    };
+    static const uint8_t message[] = "Hello from the FAT16 .pmd test app.\n";
+    const uint32_t data_size = 48u + (uint32_t)(sizeof(message) - 1u);
+    const uint32_t image_size = TEST_PMD_DATA_OFFSET + data_size;
+    uint32_t program_header_offset = 52u;
+
+    if (!buffer || capacity < image_size)
+        return 0;
+
+    memset(buffer, 0, image_size);
+    buffer[0] = 0x7F;
+    buffer[1] = 'E';
+    buffer[2] = 'L';
+    buffer[3] = 'F';
+    buffer[4] = 1;
+    buffer[5] = 1;
+    buffer[6] = 1;
+    put_le16(buffer, 16, 2);
+    put_le16(buffer, 18, 3);
+    put_le32(buffer, 20, 1);
+    put_le32(buffer, 24, 0x00400000u);
+    put_le32(buffer, 28, program_header_offset);
+    put_le16(buffer, 40, 52);
+    put_le16(buffer, 42, 32);
+    put_le16(buffer, 44, 2);
+
+    put_le32(buffer, program_header_offset, 1);
+    put_le32(buffer, program_header_offset + 4, TEST_PMD_CODE_OFFSET);
+    put_le32(buffer, program_header_offset + 8, 0x00400000u);
+    put_le32(buffer, program_header_offset + 12, 0x00400000u);
+    put_le32(buffer, program_header_offset + 16, sizeof(code));
+    put_le32(buffer, program_header_offset + 20, sizeof(code));
+    put_le32(buffer, program_header_offset + 24, 5);
+    put_le32(buffer, program_header_offset + 28, 0x100);
+
+    program_header_offset += 32;
+    put_le32(buffer, program_header_offset, 1);
+    put_le32(buffer, program_header_offset + 4, TEST_PMD_DATA_OFFSET);
+    put_le32(buffer, program_header_offset + 8, 0x00401000u);
+    put_le32(buffer, program_header_offset + 12, 0x00401000u);
+    put_le32(buffer, program_header_offset + 16, data_size);
+    put_le32(buffer, program_header_offset + 20, data_size);
+    put_le32(buffer, program_header_offset + 24, 6);
+    put_le32(buffer, program_header_offset + 28, 0x100);
+
+    memcpy(buffer + TEST_PMD_CODE_OFFSET, code, sizeof(code));
+    put_le32(buffer, TEST_PMD_DATA_OFFSET, 0);
+    put_le32(buffer, TEST_PMD_DATA_OFFSET + 4, 2);
+    put_le32(buffer, TEST_PMD_DATA_OFFSET + 8, 0x00401030u);
+    put_le32(buffer, TEST_PMD_DATA_OFFSET + 12, sizeof(message) - 1u);
+    put_le32(buffer, TEST_PMD_DATA_OFFSET + 32, 5);
+    put_le32(buffer, TEST_PMD_DATA_OFFSET + 36, 1);
+    memcpy(buffer + TEST_PMD_DATA_OFFSET + 48, message, sizeof(message) - 1u);
+
+    return image_size;
+}
 
 static void write_boot_sector(void)
 {
@@ -260,6 +340,25 @@ static void build_image(void)
     static const char readme_name[11] = {'R','E','A','D','M','E',' ',' ','T','X','T'};
     static const char readme_text[] = "Hello from proOS FAT16!\n";
     append_file(readme_name, (const uint8_t *)readme_text, (uint32_t)strlen(readme_text));
+
+    static const char pmd_name[11] = {'H','E','L','L','O',' ',' ',' ','P','M','D'};
+    uint32_t pmd_size = 0;
+    uint8_t *pmd_data = load_file("build/hello.pmd", &pmd_size);
+    uint8_t test_pmd[TEST_PMD_IMAGE_CAPACITY];
+    if (!pmd_data)
+    {
+        pmd_size = build_test_pmd(test_pmd, sizeof(test_pmd));
+        pmd_data = test_pmd;
+    }
+    if (pmd_data && pmd_size > 0)
+    {
+        append_file(pmd_name, pmd_data, pmd_size);
+        printf("[fat16_image] embedded HELLO.PMD (%u bytes)%s\n",
+               (unsigned)pmd_size,
+               pmd_data == test_pmd ? " [built-in ELF test image]" : "");
+        if (pmd_data != test_pmd)
+            free(pmd_data);
+    }
 
     uint32_t font_size = 0;
     int font_is_bdf = 0;
