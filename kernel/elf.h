@@ -53,6 +53,18 @@ typedef struct
     uint32_t r_info;
 } Elf32_Rel;
 
+typedef struct
+{
+    uint32_t p_type;
+    uint32_t p_offset;
+    uint32_t p_vaddr;
+    uint32_t p_paddr;
+    uint32_t p_filesz;
+    uint32_t p_memsz;
+    uint32_t p_flags;
+    uint32_t p_align;
+} Elf32_Phdr;
+
 #define ELF32_ST_BIND(i) ((i) >> 4)
 #define ELF32_ST_TYPE(i) ((i) & 0xF)
 #define ELF32_ST_INFO(b,t) (((b) << 4) + ((t) & 0xF))
@@ -76,6 +88,24 @@ enum
 {
     EV_NONE = 0,
     EV_CURRENT = 1
+};
+
+enum
+{
+    PT_NULL = 0,
+    PT_LOAD = 1,
+    PT_DYNAMIC = 2,
+    PT_INTERP = 3,
+    PT_NOTE = 4,
+    PT_SHLIB = 5,
+    PT_PHDR = 6
+};
+
+enum
+{
+    PF_X = 0x1,
+    PF_W = 0x2,
+    PF_R = 0x4
 };
 
 enum

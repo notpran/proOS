@@ -14,6 +14,7 @@
 #include "klog.h"
 #include "module.h"
 #include "memory.h"
+#include "pmd.h"
 #include "power.h"
 #include "devmgr.h"
 #include "debug.h"
@@ -1156,6 +1157,8 @@ static void command_help(void)
     vga_write_line("  volumes - list detected volumes");
     vga_write_line("  mount - list active mounts");
     vga_write_line("  mod    - module control (list/load/unload .kmd)");
+    vga_write_line("  pmdcheck <file.pmd> - validate a static ELF32 application image");
+    vga_write_line("  run <file.pmd> - validate an image; execution is unavailable");
     vga_write_line("  net    - networking utilities");
     vga_write_line("  gfx    - draw compositor demo");
     vga_write_line("  gui    - inspect GUI state or redraw");
@@ -1171,6 +1174,70 @@ static void command_help(void)
     vga_write_line("  spawn <n> - stress process creation");
     vga_write_line("  devs   - list devices");
     vga_write_line("  shutdown - power off the system");
+}
+
+static int shell_has_pmd_extension(const char *path)
+{
+    size_t length = str_len(path);
+    if (length < 4)
+        return 0;
+    const char *extension = path + length - 4;
+    return extension[0] == '.' &&
+           (extension[1] == 'p' || extension[1] == 'P') &&
+           (extension[2] == 'm' || extension[2] == 'M') &&
+           (extension[3] == 'd' || extension[3] == 'D');
+}
+
+static int command_pmdcheck(const char *argument)
+{
+    const char *path = skip_spaces(argument ? argument : "");
+    char absolute[VFS_MAX_PATH];
+    const char *resolved = resolve_absolute_path(path, absolute, sizeof(absolute));
+    if (!resolved || !shell_has_pmd_extension(resolved))
+    {
+        vga_write_line("Usage: pmdcheck <file.pmd>");
+        return -1;
+    }
+
+    uint8_t *image = (uint8_t *)kalloc(VFS_INLINE_CAP + 1u);
+    if (!image)
+    {
+        vga_write_line("pmdcheck: insufficient memory.");
+        return -1;
+    }
+
+    int length = vfs_read_path(resolved, (char *)image, VFS_INLINE_CAP + 1u);
+    if (length < 0)
+    {
+        vga_write_line("pmdcheck: unable to read file.");
+        kfree(image);
+        return -1;
+    }
+    if ((size_t)length >= VFS_INLINE_CAP)
+    {
+        vga_write_line("pmdcheck: image is too large for validation.");
+        kfree(image);
+        return -1;
+    }
+
+    struct pmd_image_info info;
+    if (pmd_validate_elf32(image, (size_t)length, &info) < 0)
+    {
+        vga_write_line("pmdcheck: invalid or unsupported ELF32/i386 executable.");
+        kfree(image);
+        return -1;
+    }
+
+    vga_write_line("pmdcheck: valid static ELF32/i386 image.");
+    vga_write_line("Image validation only; execution and Ring 3 isolation are not implemented.");
+    kfree(image);
+    return 0;
+}
+
+static void command_run_pmd(const char *argument)
+{
+    if (command_pmdcheck(argument) == 0)
+        vga_write_line("run: refusing to execute; user-mode isolation and safe process cleanup are not implemented.");
 }
 
 static void command_clear(void)
@@ -3999,6 +4066,14 @@ static void shell_execute(char *line)
     else if (shell_str_equals(cursor, "mod") || shell_str_starts_with(cursor, "mod "))
     {
         command_mod(cursor + 3);
+    }
+    else if (shell_str_equals(cursor, "pmdcheck") || shell_str_starts_with(cursor, "pmdcheck "))
+    {
+        command_pmdcheck(shell_str_equals(cursor, "pmdcheck") ? "" : cursor + 9);
+    }
+    else if (shell_str_equals(cursor, "run") || shell_str_starts_with(cursor, "run "))
+    {
+        command_run_pmd(shell_str_equals(cursor, "run") ? "" : cursor + 4);
     }
     else if (shell_str_equals(cursor, "net") || shell_str_starts_with(cursor, "net "))
     {
