@@ -222,9 +222,11 @@ int module_init(void)
 
     if (devmgr_register_device(&device, NULL) < 0)
         klog_warn("ps2mouse.driver: device registration failed");
-    vfs_write_file("/Devices/ps2mouse0.status",
-                   controller_ready == 0 ? "mouse: ready\n" : "mouse: degraded\n",
-                   controller_ready == 0 ? 13 : 15);
+    const char *status = controller_ready == 0 ? "mouse: ready\n" : "mouse: degraded\n";
+    size_t status_len = 0;
+    while (status[status_len])
+        ++status_len;
+    vfs_write_file("/Devices/ps2mouse0.status", status, status_len);
     return 0;
 }
 

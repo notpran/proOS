@@ -139,6 +139,9 @@ static void dispatch_scancode(uint8_t scancode, int release, int extended, char 
     if (extended)
         payload |= KB_EVENT_FLAG_EXTENDED;
     kb_event_push(ch, payload);
+    /* Deliver the same scancode event to interposed IRQ1 mailboxes so the
+     * modular keyboard driver (ps2kbd) can serve user-space inputd. */
+    irq_dispatch_event(1, payload);
 }
 
 static char translate_scancode(uint8_t scancode)

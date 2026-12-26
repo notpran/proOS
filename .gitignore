@@ -1,0 +1,28 @@
+# Build artifacts
+build/
+
+# Module images
+*.kmd
+*.img
+*.iso
+
+# Local test screenshots and images
+_shot*.png
+ws*.png
+guest*.png
+test*.png
+hm*.ppm
+x11*.ppm
+way*.ppm
+stress*.ppm
+*.ppm
+
+# Local testing scripts (kept out of commits; run manually)
+tools/test_cursor.py
+tmp_*.py
+
+# Editor / OS
+*.swp
+*.swo
+*~
+.DS_Store
