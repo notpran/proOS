@@ -20,6 +20,7 @@
 #define TERMINAL_PROMPT 0x0076E3B2u
 #define TERMINAL_BACKGROUND 0x00101820u
 #define TERMINAL_CURSOR 0x00F2B84Bu
+#define TERMINAL_KEY_QUEUE_CAPACITY 128u
 
 static gui_window_t *terminal_window;
 static char output[TERMINAL_OUTPUT_CAPACITY];
@@ -33,6 +34,10 @@ static char history[TERMINAL_HISTORY_CAPACITY][TERMINAL_INPUT_CAPACITY];
 static size_t history_count;
 static int history_position = -1;
 static size_t scroll_lines;
+static struct terminal_key_event key_queue[TERMINAL_KEY_QUEUE_CAPACITY];
+static size_t key_queue_head;
+static size_t key_queue_count;
+static pid_t key_queue_owner;
 
 static void terminal_render(gui_window_t *window);
 static void terminal_output_char(char value);
@@ -78,6 +83,63 @@ size_t terminal_read(char *buffer, size_t length)
     input[input_length] = '\0';
     history_position = -1;
     return to_copy;
+}
+
+int terminal_input_claim(pid_t pid)
+{
+    if (pid <= 0 || (key_queue_owner != 0 && key_queue_owner != pid))
+        return -1;
+    key_queue_owner = pid;
+    key_queue_head = 0;
+    key_queue_count = 0;
+    input_length = 0;
+    input[0] = '\0';
+    history_position = -1;
+    return 0;
+}
+
+void terminal_input_release(pid_t pid)
+{
+    if (pid != key_queue_owner)
+        return;
+    key_queue_owner = 0;
+    key_queue_head = 0;
+    key_queue_count = 0;
+    input_length = 0;
+    input[0] = '\0';
+    history_position = -1;
+}
+
+int terminal_input_active(void)
+{
+    return key_queue_owner > 0;
+}
+
+int terminal_input_read(pid_t pid, struct terminal_key_event *event)
+{
+    if (!event || pid <= 0 || pid != key_queue_owner)
+        return -1;
+    if (key_queue_count == 0)
+        return 0;
+    *event = key_queue[key_queue_head];
+    key_queue_head = (key_queue_head + 1u) % TERMINAL_KEY_QUEUE_CAPACITY;
+    --key_queue_count;
+    return 1;
+}
+
+static void terminal_input_push(const gui_event_t *event)
+{
+    if (!event || key_queue_owner <= 0)
+        return;
+    if (key_queue_count == TERMINAL_KEY_QUEUE_CAPACITY)
+    {
+        key_queue_head = (key_queue_head + 1u) % TERMINAL_KEY_QUEUE_CAPACITY;
+        --key_queue_count;
+    }
+    size_t index = (key_queue_head + key_queue_count) % TERMINAL_KEY_QUEUE_CAPACITY;
+    key_queue[index].code = event->code;
+    key_queue[index].ch = event->ch;
+    ++key_queue_count;
 }
 
 static void terminal_output_char(char value)
@@ -379,6 +441,11 @@ static void terminal_event(gui_window_t *window, const gui_event_t *event)
     }
     if (event->type != GUI_EVENT_KEY_DOWN)
         return;
+    if (key_queue_owner > 0)
+    {
+        terminal_input_push(event);
+        return;
+    }
     if (event->code == GUI_KEY_PAGE_UP)
     {
         size_t page = window->height / TERMINAL_LINE_HEIGHT;

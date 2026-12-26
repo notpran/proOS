@@ -78,7 +78,7 @@ DISK_IMG := $(BUILD_DIR)/proos.img
 ISO_IMG := $(BUILD_DIR)/proos.iso
 FAT16_IMG_TOOL := $(BUILD_DIR)/fat16_image$(EXEEXT)
 FAT16_IMG := $(BUILD_DIR)/fat16.img
-FAT16_SECTORS := 128
+FAT16_SECTORS := 512
 STAGE2_SECTORS := 4
 # Reserve enough space for the kernel binary (currently ~245 KiB).
 # Keep headroom so stage2 never truncates the loaded kernel.
@@ -260,7 +260,21 @@ $(BUILD_DIR)/hello.pmd: apps/hello.c apps/runtime.c apps/start.S apps/linker.ld 
 	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/hello.c -o $(BUILD_DIR)/apps_hello.o
 	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_hello.o -o $@
 
-$(FAT16_IMG): $(FAT16_IMG_TOOL) $(DISK_MODULE_MODS) $(BUILD_DIR)/hello.pmd | $(BUILD_DIR)
+# Native PMD editor app (apps/editor.c), installed as EDITOR.PMD.
+$(BUILD_DIR)/editor.pmd: apps/editor.c apps/runtime.c apps/start.S apps/linker.ld apps/sdk/proos.h | $(BUILD_DIR)
+	$(CC) -x assembler-with-cpp -c apps/start.S -o $(BUILD_DIR)/apps_start.o
+	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
+	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/editor.c -o $(BUILD_DIR)/apps_editor.o
+	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_editor.o -o $@
+
+# Native PMD terminal app (apps/terminal.c), installed as TERMINAL.PMD.
+$(BUILD_DIR)/terminal.pmd: apps/terminal.c apps/runtime.c apps/start.S apps/linker.ld apps/sdk/proos.h | $(BUILD_DIR)
+	$(CC) -x assembler-with-cpp -c apps/start.S -o $(BUILD_DIR)/apps_start.o
+	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
+	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/terminal.c -o $(BUILD_DIR)/apps_terminal.o
+	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_terminal.o -o $@
+
+$(FAT16_IMG): $(FAT16_IMG_TOOL) $(DISK_MODULE_MODS) $(BUILD_DIR)/hello.pmd $(BUILD_DIR)/editor.pmd $(BUILD_DIR)/terminal.pmd | $(BUILD_DIR)
 	$< $@
 
 $(DISK_IMG): $(STAGE1) $(STAGE2) $(KERNEL_BIN) $(FAT16_IMG) | $(BUILD_DIR)
