@@ -1,5 +1,6 @@
 #include "module.h"
 
+#include "string.h"
 #include "klog.h"
 #include "ramfs.h"
 #include "vfs.h"
@@ -27,6 +28,7 @@ static const struct kernel_symbol builtin_symbols[] = {
     { "ramfs_remove", (uintptr_t)&ramfs_remove },
     { "vfs_write", (uintptr_t)&vfs_write },
     { "vfs_write_file", (uintptr_t)&vfs_write_file },
+    { "vfs_append", (uintptr_t)&vfs_append },
     { "vfs_read", (uintptr_t)&vfs_read },
     { "vfs_list", (uintptr_t)&vfs_list },
     { "vfs_remove", (uintptr_t)&vfs_remove },
@@ -79,6 +81,10 @@ static const struct kernel_symbol builtin_symbols[] = {
     { "irq_mailbox_receive", (uintptr_t)&irq_mailbox_receive },
     { "irq_mailbox_peek", (uintptr_t)&irq_mailbox_peek },
     { "irq_mailbox_flush", (uintptr_t)&irq_mailbox_flush },
+    { "irq_dispatch_event", (uintptr_t)&irq_dispatch_event },
+    { "memcpy", (uintptr_t)&memcpy },
+    { "memset", (uintptr_t)&memset },
+    { "memmove", (uintptr_t)&memmove },
     { "syscall_register_handler", (uintptr_t)&syscall_register_handler },
     { "syscall_unregister_handler", (uintptr_t)&syscall_unregister_handler },
     { "syscall_validate_user_buffer", (uintptr_t)&syscall_validate_user_buffer },
