@@ -200,10 +200,10 @@ $(ISO_IMG): $(DISK_IMG)
 iso: $(ISO_IMG)
 
 run-qemu: $(DISK_IMG)
-	qemu-system-i386 -vga qxl -drive format=raw,file=$(DISK_IMG)
+	GDK_BACKEND=x11 qemu-system-i386 -vga qxl -drive format=raw,file=$(DISK_IMG)
 
 run-debug: $(DISK_IMG)
-	qemu-system-i386 -vga qxl -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
+	GDK_BACKEND=x11 qemu-system-i386 -vga qxl -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
 
 clean:
 	rm -rf $(BUILD_DIR)
