@@ -12,6 +12,7 @@
 #define PMD_PACKAGE_DEFAULT_VOLUME "/Volumes/Disk0"
 #define PMD_PACKAGE_MANIFEST "MANIFEST.INI"
 #define PMD_PACKAGE_LIST_CAPACITY VFS_INLINE_CAP
+#define PMD_PACKAGE_IMAGE_CAP 65536u
 #define PMD_PACKAGE_MAX_DEPTH 8u
 #define PMD_PACKAGE_MAX_FILES 128u
 #define PMD_PACKAGE_MAX_ENTRIES 256u
@@ -370,11 +371,11 @@ static int package_bundle_valid(const char *path, struct package_manifest *manif
         package_join_path(entry_path, sizeof(entry_path), path, manifest->entry) < 0)
         return -1;
 
-    image = (char *)kalloc(VFS_INLINE_CAP);
+    image = (char *)kalloc(PMD_PACKAGE_IMAGE_CAP);
     if (!image)
         return -1;
-    image_size = vfs_read_path(entry_path, image, VFS_INLINE_CAP);
-    if (image_size > 0 && (size_t)image_size < VFS_INLINE_CAP &&
+    image_size = vfs_read_path(entry_path, image, PMD_PACKAGE_IMAGE_CAP);
+    if (image_size > 0 && (size_t)image_size < PMD_PACKAGE_IMAGE_CAP &&
         pmd_validate_elf32(image, (size_t)image_size, &info) == 0)
         result = 0;
     kfree(image);
@@ -548,8 +549,8 @@ static int package_copy_tree(const char *source, const char *destination,
                 result = -1;
                 break;
             }
-            int file_size = vfs_read_path(source_child, context->file_buffer, VFS_INLINE_CAP);
-            if (file_size < 0 || (size_t)file_size >= VFS_INLINE_CAP ||
+            int file_size = vfs_read_path(source_child, context->file_buffer, PMD_PACKAGE_IMAGE_CAP);
+            if (file_size < 0 || (size_t)file_size >= PMD_PACKAGE_IMAGE_CAP ||
                 vfs_write_file(destination_child, context->file_buffer, (size_t)file_size) < 0)
             {
                 result = -1;
@@ -693,7 +694,7 @@ static int package_install_bundle(const char *source, int updating,
         return -1;
     }
 
-    copy_context.file_buffer = (char *)kalloc(VFS_INLINE_CAP);
+    copy_context.file_buffer = (char *)kalloc(PMD_PACKAGE_IMAGE_CAP);
     copy_context.files_copied = 0;
     copy_context.entries_copied = 0;
     if (!copy_context.file_buffer)
@@ -972,11 +973,11 @@ int pmd_package_launch(const char *entry_path)
 
     if (!entry_path || entry_path[0] != '/')
         return -1;
-    image = (uint8_t *)kalloc(VFS_INLINE_CAP);
+    image = (uint8_t *)kalloc(PMD_PACKAGE_IMAGE_CAP);
     if (!image)
         return -1;
-    length = vfs_read_path(entry_path, (char *)image, VFS_INLINE_CAP);
-    if (length <= 0 || (size_t)length >= VFS_INLINE_CAP ||
+    length = vfs_read_path(entry_path, (char *)image, PMD_PACKAGE_IMAGE_CAP);
+    if (length <= 0 || (size_t)length >= PMD_PACKAGE_IMAGE_CAP ||
         pmd_validate_elf32(image, (size_t)length, &info) < 0)
     {
         kfree(image);
