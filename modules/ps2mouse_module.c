@@ -6,6 +6,7 @@
 #include "interrupts.h"
 #include "io.h"
 #include "klog.h"
+#include "pic.h"
 #include "pit.h"
 #include "syscall.h"
 #include "vfs.h"
@@ -114,7 +115,7 @@ static void feed_byte(uint8_t value, uint32_t timestamp)
 {
     if (packet_count == 0)
     {
-        if ((value & 0x08u) == 0u || (value & 0xC0u) != 0u)
+        if ((value & 0x08u) == 0u)
             return;
     }
     packet[packet_count++] = value;
@@ -123,9 +124,15 @@ static void feed_byte(uint8_t value, uint32_t timestamp)
         uint8_t next = (uint8_t)((fifo_tail + 1u) % MOUSE_FIFO_CAPACITY);
         if (next != fifo_head)
         {
+            int32_t dx = packet[1]
+                ? (int32_t)packet[1] - ((packet[0] & 0x10u) ? 256 : 0)
+                : 0;
+            int32_t raw_dy = packet[2]
+                ? (int32_t)packet[2] - ((packet[0] & 0x20u) ? 256 : 0)
+                : 0;
             fifo[fifo_tail].timestamp = timestamp;
-            fifo[fifo_tail].dx = (int8_t)packet[1];
-            fifo[fifo_tail].dy = -(int8_t)packet[2];
+            fifo[fifo_tail].dx = dx;
+            fifo[fifo_tail].dy = -raw_dy;
             fifo[fifo_tail].wheel = 0;
             fifo[fifo_tail].buttons = packet[0] & 0x07u;
             fifo_tail = next;
@@ -205,6 +212,8 @@ int module_init(void)
         return -1;
     }
     registered = 1;
+    /* Unmask IRQ 12 so the PS/2 mouse interrupt actually reaches the CPU. */
+    pic_clear_mask(MOUSE_IRQ);
     if (syscall_register_handler(SYS_MOUSE_POLL, sys_mouse_poll, "ps2mouse.poll") < 0)
     {
         irq_mailbox_unsubscribe(MOUSE_IRQ, &mouse_mailbox);

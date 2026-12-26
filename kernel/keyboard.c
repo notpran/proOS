@@ -241,6 +241,12 @@ static void keyboard_irq_handler(struct regs *frame)
 {
     (void)frame;
 
+    /* The 8042 output buffer is shared with the auxiliary (mouse) device.
+     * Bit 5 tags a mouse byte; leave it for the IRQ12 mouse path so the
+     * keyboard handler never decodes mouse data as a scancode. */
+    if ((inb(0x64) & 0x20u) != 0u)
+        return;
+
     uint8_t scancode = inb(KB_DATA_PORT);
     keyboard_handle_scancode(scancode);
 }
