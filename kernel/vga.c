@@ -9,6 +9,8 @@ static size_t cursor_row = 0;
 static size_t cursor_col = 0;
 static uint8_t current_color = 0x0F; /* White on black */
 static int use_vbe_console = 0;
+static vga_text_write_callback_t text_sink_write;
+static vga_text_clear_callback_t text_sink_clear;
 
 static inline uint16_t vga_entry(char c, uint8_t color)
 {
@@ -48,6 +50,11 @@ void vga_init(void)
 
 void vga_clear(void)
 {
+    if (text_sink_clear)
+    {
+        text_sink_clear();
+        return;
+    }
     if (use_vbe_console)
         vbe_console_clear(current_color);
 
@@ -63,6 +70,13 @@ void vga_clear(void)
     cursor_col = 0;
 }
 
+void vga_set_text_sink(vga_text_write_callback_t write_callback,
+                       vga_text_clear_callback_t clear_callback)
+{
+    text_sink_write = write_callback;
+    text_sink_clear = clear_callback;
+}
+
 void vga_set_color(uint8_t fg, uint8_t bg)
 {
     current_color = fg | (bg << 4);
@@ -72,6 +86,11 @@ void vga_set_color(uint8_t fg, uint8_t bg)
 
 void vga_write_char(char c)
 {
+    if (text_sink_write)
+    {
+        text_sink_write(c);
+        return;
+    }
     if (use_vbe_console)
         vbe_console_putc(c);
 
@@ -116,6 +135,11 @@ void vga_write_line(const char *str)
 
 void vga_backspace(void)
 {
+    if (text_sink_write)
+    {
+        text_sink_write('\b');
+        return;
+    }
     if (use_vbe_console)
         vbe_console_putc('\b');
 

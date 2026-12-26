@@ -15,7 +15,8 @@ typedef enum
     GUI_EVENT_MOUSE_SCROLL,
     GUI_EVENT_KEY_DOWN,
     GUI_EVENT_KEY_UP,
-    GUI_EVENT_CLOSE
+    GUI_EVENT_CLOSE,
+    GUI_EVENT_RESIZE
 } gui_event_type_t;
 
 typedef struct
@@ -47,6 +48,7 @@ typedef struct gui_window
     uint8_t focused;
     uint8_t minimized;
     uint8_t opacity;
+    const char *title;
     gfx_surface_t *surface;
     gui_event_handler_t handler;
 } gui_window_t;
@@ -58,6 +60,7 @@ void gui_window_show(gui_window_t *window);
 void gui_window_hide(gui_window_t *window);
 void gui_window_move(gui_window_t *window, int x, int y);
 void gui_window_resize(gui_window_t *window, uint32_t width, uint32_t height);
+void gui_window_set_title(gui_window_t *window, const char *title);
 void gui_window_focus(gui_window_t *window);
 void gui_window_minimize(gui_window_t *window);
 void gui_window_restore(gui_window_t *window);

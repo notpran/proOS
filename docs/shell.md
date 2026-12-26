@@ -11,7 +11,7 @@ The proOS shell provides a text-based interface for interacting with the system 
 
 ## Built-in Commands
 - `help` — Display available commands.
-- `clear` — Clear the VGA text console.
+- `clear` — Clear the active console (VGA recovery console or graphical terminal).
 - `echo` — Print a message or redirect output to a file.
 - `mem` — Show memory usage and uptime.
 - `memdump <addr> [len]` — Dump memory starting at a physical address.
@@ -37,3 +37,10 @@ The proOS shell provides a text-based interface for interacting with the system 
 
 ## Extensibility
 The shell is implemented in `kernel/shell.c`. New commands can be added by extending the dispatch logic in `shell_execute` and exporting helper routines for the target subsystem.
+
+The desktop Terminal uses the same command dispatcher through
+`shell_execute_line`; it does not define a separate command set. Output is
+temporarily routed from the VGA/VBE console to the terminal window while a
+graphical command executes. Escape continues to hand input to the recovery
+shell. See [gui-rendering-terminal.md](gui-rendering-terminal.md) for the
+frontend, output routing, and emulator verification notes.

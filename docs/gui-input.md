@@ -14,7 +14,7 @@ Mouse input follows:
 
 `PS/2 IRQ -> ps2mouse module IRQ mailbox -> three-byte packet parser -> mouse FIFO -> SYS_MOUSE_POLL -> user_inputd -> IPC -> user_gui -> gui_desktop_run_input_event -> gui_compositor_dispatch`.
 
-The driver accepts a packet only when the first-byte synchronization bit is set and the PS/2 overflow bits are clear. It reports relative movement and the three standard PS/2 button bits. Wheel packets are not enabled. USB host-controller and HID mouse support were not found in the repository; PS/2 support must not be presented as USB support.
+The driver accepts a packet only when the first-byte synchronization bit is set and the PS/2 overflow bits are clear. It reports relative movement and the three standard PS/2 button bits. `user_inputd` doubles the relative X/Y deltas before forwarding them to the GUI, increasing desktop pointer sensitivity without changing raw driver data. Wheel packets are not enabled. USB host-controller and HID mouse support were not found in the repository; PS/2 support must not be presented as USB support.
 
 Interrupt-side work remains limited to reading device data and dispatching it into IRQ mailbox infrastructure. Packet decoding and FIFO conversion run when the polling syscalls are serviced. GUI dispatch and rendering run in the GUI process, not in the interrupt handlers.
 

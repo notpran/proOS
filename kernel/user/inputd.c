@@ -6,6 +6,7 @@
 #include "../../gui/input.h"
 
 #define INPUT_KEY_STATE_COUNT 256
+#define GUI_MOUSE_SENSITIVITY 2
 
 static uint8_t key_state[INPUT_KEY_STATE_COUNT];
 
@@ -66,6 +67,10 @@ void user_inputd(void)
                     key_code = GUI_KEY_ARROW_LEFT;
                 else if (raw_code == 0x4Du)
                     key_code = GUI_KEY_ARROW_RIGHT;
+                else if (raw_code == 0x49u)
+                    key_code = GUI_KEY_PAGE_UP;
+                else if (raw_code == 0x51u)
+                    key_code = GUI_KEY_PAGE_DOWN;
             }
             event.type = release ? GUI_INPUT_KEY_UP : GUI_INPUT_KEY_DOWN;
             event.x = 0;
@@ -82,8 +87,8 @@ void user_inputd(void)
         {
             gui_input_event_t event;
             event.type = GUI_INPUT_MOUSE_MOVE;
-            event.x = mouse.dx;
-            event.y = mouse.dy;
+            event.x = mouse.dx * GUI_MOUSE_SENSITIVITY;
+            event.y = mouse.dy * GUI_MOUSE_SENSITIVITY;
             event.code = 0;
             event.buttons = mouse.buttons;
             event.flags = 0;

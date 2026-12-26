@@ -4,9 +4,11 @@
 #include "graphics.h"
 #include "shell.h"
 #include "window.h"
+#include "terminal.h"
 #include "proc.h"
 #include "input.h"
 #include "../kernel/cli.h"
+#include "../kernel/klog.h"
 
 static int desktop_ready;
 
@@ -17,6 +19,12 @@ static int desktop_ready;
 static char window_text[DESKTOP_TEXT_SLOTS][DESKTOP_TEXT_CAPACITY];
 static size_t window_text_len[DESKTOP_TEXT_SLOTS];
 static uint32_t window_text_fill[DESKTOP_TEXT_SLOTS];
+
+static void launch_dock_app(uint32_t index)
+{
+    if (index == 2u && gui_terminal_open() < 0)
+        klog_error("gui: unable to open terminal");
+}
 
 static void paint_demo_surface(gui_window_t *window, uint32_t fill, uint32_t border, uint32_t line)
 {
@@ -87,6 +95,7 @@ int gui_desktop_init(void)
     screen_height = (int)framebuffer->height;
     gui_window_system_init();
     gui_compositor_init();
+    gui_shell_set_launch_handler(launch_dock_app);
     back_window = gui_window_create(process_current() ? process_current()->pid : 0,
                                     screen_width / 4, screen_height / 5, 280, 160, test_app_event);
     front_window = gui_window_create(process_current() ? process_current()->pid : 0,
@@ -110,6 +119,8 @@ int gui_desktop_init(void)
     gui_window_show(front_window);
     gui_window_show(edge_window);
     gui_window_focus(front_window);
+    if (gui_terminal_open() < 0)
+        return -1;
     desktop_ready = 1;
     return 0;
 }
@@ -118,7 +129,8 @@ int gui_desktop_show(void)
 {
     if (gui_desktop_init() < 0)
         return -1;
-    gui_compositor_render();
+    if (gui_compositor_needs_redraw())
+        gui_compositor_render();
     return 0;
 }
 

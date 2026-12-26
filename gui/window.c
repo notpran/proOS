@@ -1,5 +1,6 @@
 #include "window.h"
 
+#include "compositor.h"
 #include "memory.h"
 
 static gui_window_t windows[GUI_MAX_WINDOWS];
@@ -73,6 +74,7 @@ void gui_window_system_init(void)
             gfx_surface_destroy(windows[i].surface);
         windows[i].id = 0;
         windows[i].surface = NULL;
+        windows[i].title = NULL;
         windows[i].focused = 0;
     }
     next_window_id = 1;
@@ -103,6 +105,7 @@ gui_window_t *gui_window_create(pid_t owner_pid, int x, int y, uint32_t width, u
         windows[i].focused = 0;
         windows[i].minimized = 0;
         windows[i].opacity = 255;
+        windows[i].title = "Window";
         windows[i].surface = surface;
         windows[i].handler = handler;
         constrain_position(&windows[i], &windows[i].x, &windows[i].y);
@@ -122,15 +125,20 @@ void gui_window_destroy(gui_window_t *window)
     window->visible = 0;
     window->minimized = 0;
     window->handler = NULL;
+    window->title = NULL;
     window->focused = 0;
     window->id = 0;
     focus_top_window();
+    gui_compositor_request_redraw();
 }
 
 void gui_window_show(gui_window_t *window)
 {
     if (window && window->id != 0)
+    {
         window->visible = 1;
+        gui_compositor_request_redraw();
+    }
 }
 
 void gui_window_hide(gui_window_t *window)
@@ -140,6 +148,7 @@ void gui_window_hide(gui_window_t *window)
         window->visible = 0;
         if (window->focused)
             focus_top_window();
+        gui_compositor_request_redraw();
     }
 }
 
@@ -150,6 +159,7 @@ void gui_window_move(gui_window_t *window, int x, int y)
         constrain_position(window, &x, &y);
         window->x = x;
         window->y = y;
+        gui_compositor_request_redraw();
     }
 }
 
@@ -163,10 +173,21 @@ void gui_window_resize(gui_window_t *window, uint32_t width, uint32_t height)
     gfx_surface_t *surface = gfx_surface_create(width, height);
     if (!surface)
         return;
+    gfx_blit(surface, window->surface, 0, 0);
     gfx_surface_destroy(window->surface);
     window->surface = surface;
     window->width = width;
     window->height = height;
+    gui_compositor_request_redraw();
+    gui_window_dispatch(window, &(gui_event_t){ GUI_EVENT_RESIZE, 0, 0, 0, 0, 0, 0 });
+}
+
+void gui_window_set_title(gui_window_t *window, const char *title)
+{
+    if (!window || window->id == 0)
+        return;
+    window->title = title ? title : "Window";
+    gui_compositor_request_redraw();
 }
 
 void gui_window_focus(gui_window_t *window)
@@ -177,6 +198,7 @@ void gui_window_focus(gui_window_t *window)
         windows[i].focused = 0;
     window->focused = 1;
     window->z_order = ++next_z_order;
+    gui_compositor_request_redraw();
 }
 
 void gui_window_minimize(gui_window_t *window)
@@ -186,6 +208,7 @@ void gui_window_minimize(gui_window_t *window)
         window->minimized = 1;
         if (window->focused)
             focus_top_window();
+        gui_compositor_request_redraw();
     }
 }
 
@@ -196,6 +219,7 @@ void gui_window_restore(gui_window_t *window)
         window->minimized = 0;
         if (window->visible)
             gui_window_focus(window);
+        gui_compositor_request_redraw();
     }
 }
 

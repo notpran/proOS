@@ -2,7 +2,7 @@
 
 ## Scope and status
 
-This document describes the current GUI foundation through Phase 10.5. Runtime and emulator results must be recorded separately from source-level verification. The CLI remains a kernel thread and is not replaced by the GUI.
+This document describes the current GUI foundation through Phase 10.8. Runtime and emulator results are recorded separately from source-level verification. The CLI remains a kernel thread and is not replaced by the GUI.
 
 ## Startup and framebuffer
 
@@ -48,7 +48,7 @@ Reinitializing the window system releases any existing registered surfaces befor
 
 ## Compositor and interaction policy
 
-`gui_compositor.c` snapshots the window registry, renders visible non-minimized windows in deterministic back-to-front z-order, clips each surface through `gfx_blit`, draws simple title-bar chrome, draws the cursor last, and presents the backbuffer. It currently performs a full-frame redraw, which removes cursor trails without modifying underlying surfaces.
+`gui_compositor.c` snapshots the window registry, renders visible non-minimized windows in deterministic back-to-front z-order, clips each surface through `gfx_blit`, draws window titles and title-bar chrome, draws the cursor last, and presents the backbuffer. Rendering is requested by input/state changes and periodically for the desktop uptime display rather than on every GUI loop iteration. Each requested render still composites the full frame; regional damage tracking is not implemented.
 
 ## Desktop shell
 
@@ -60,7 +60,7 @@ Reinitializing the window system releases any existing registered surfaces befor
 4. software arrow cursor;
 5. framebuffer presentation.
 
-The shell uses actual framebuffer dimensions and existing drawing primitives. It provides a dark top bar with `PROOS`, `FILE`, `VIEW`, and `HELP` labels, a system indicator, and an `UP:` uptime value derived from PIT ticks. It does not claim wall-clock or RTC support. The dock has five placeholder icons with hover and selection feedback. Dock selection does not launch applications because no application-launch service exists yet. The left menu opens a small functional menu panel; its current entries are visual-only and do not perform unsupported actions.
+The shell uses actual framebuffer dimensions and existing drawing primitives. It provides a dark top bar with `PROOS`, `FILE`, `VIEW`, and `HELP` labels, a system indicator, and an `UP:` uptime value derived from PIT ticks. It does not claim wall-clock or RTC support. The dock has five icons with hover and selection feedback. Its third item launches or restores the Terminal; other selections do not launch applications because no application-launch service exists. The left menu opens a small functional menu panel; its current entries are visual-only and do not perform unsupported actions.
 
 Shell input is routed before window hit testing for left-button menu and dock clicks. Mouse movement updates dock hover state. The shell remains independent of window ownership and does not add a second compositor.
 
@@ -73,7 +73,7 @@ Pointer policy:
 5. Mouse release commits a bounded resize and clears drag/resize state.
 6. Destroyed windows are detected and removed from compositor interaction pointers before later events.
 
-Keyboard events are routed to the focused visible, non-minimized window. Hidden, minimized, and destroyed windows cannot receive dispatch. Existing arrow-key movement and title-bar drag/resize behavior are retained as test interactions; no polished window styling or desktop shell is present.
+Keyboard events are routed to the focused visible, non-minimized window. Hidden, minimized, and destroyed windows cannot receive dispatch. Existing arrow-key movement and title-bar drag/resize behavior are retained for the demo windows.
 
 ## Input path
 
@@ -106,15 +106,14 @@ The kernel allocator is a fixed heap with a simple free list and no isolated GUI
 Current limitations:
 
 - no application-owned or shared rendering surfaces;
-- no transparency, alpha blending, damage tracking, or partial presentation;
+- no transparency, alpha blending, regional damage tracking, or partial presentation;
 - fixed maximum window count;
-- no persistent titles or application metadata beyond owner PID and ID;
+- titles are static strings and there is no broader application metadata beyond owner PID and ID;
 - existing test drag/resize interactions are basic;
 - no automated graphics or input tests;
-- runtime VBE, input, focus, clipping, cleanup, and shell behavior remains to be verified in the emulator;
 - PS/2 mouse is the only implemented pointing-device interface; USB HID and USB host-controller support were not found;
 - the system indicator shows uptime ticks, not real wall-clock time;
-- dock icons are placeholders and do not launch applications.
+- the four non-terminal dock items remain placeholders.
 
 ## Startup and CLI recovery
 
@@ -123,3 +122,9 @@ Current limitations:
 ## Phase 10.6 verification plan
 
 Build the existing project and boot QEMU with its default PS/2 mouse, for example `qemu-system-i386 -drive format=raw,file=build/proos.img`. Verify shell initialization, wallpaper/menu/dock layout at the actual framebuffer dimensions, real PS/2 mouse movement and button transitions, cursor edge behavior, menu/dock hit testing, window drag/resize/focus, keyboard continuity, and Escape CLI recovery. Distinguish compiler success from observed emulator behavior. USB tablet and physical-hardware compatibility are not claimed.
+
+## Phase 10.8 rendering and terminal
+
+The reusable interface renderer, bitmap font, windowed terminal, dock launch path,
+resize behavior, shell output routing, and QEMU results are documented in
+[gui-rendering-terminal.md](gui-rendering-terminal.md).

@@ -3,6 +3,7 @@
 #include "graphics.h"
 #include "pit.h"
 #include "shell.h"
+#include "ui.h"
 
 #define DESKTOP_COLOR 0x0018202Cu
 #define WINDOW_COLOR 0x00E5E7EBu
@@ -21,6 +22,8 @@ static gui_window_t *drag_window;
 static gui_window_t *resize_window;
 static int resize_width;
 static int resize_height;
+static int redraw_requested = 1;
+static uint64_t last_render_tick;
 
 static int clamp_coordinate(int64_t value)
 {
@@ -92,7 +95,20 @@ void gui_compositor_init(void)
     fps_tick = get_ticks();
     drag_window = NULL;
     resize_window = NULL;
+    redraw_requested = 1;
+    last_render_tick = fps_tick;
     gui_shell_init();
+}
+
+void gui_compositor_request_redraw(void)
+{
+    redraw_requested = 1;
+}
+
+int gui_compositor_needs_redraw(void)
+{
+    uint64_t now = get_ticks();
+    return redraw_requested || now - last_render_tick >= 25u;
 }
 
 void gui_compositor_set_cursor(int x, int y)
@@ -154,12 +170,23 @@ void gui_compositor_render(void)
         gfx_fill_rect(backbuffer, add_coordinate(selected->x, (int)selected->width - 32),
                  add_coordinate(selected->y, -16), 12, 12, MINIMIZE_COLOR);
         gfx_blit(backbuffer, selected->surface, selected->x, selected->y);
+        if (selected->title)
+        {
+            gui_ui_t ui;
+            gui_ui_init(&ui, backbuffer);
+            gui_ui_set_colors(&ui, 0x00E8F0F7u, TITLE_COLOR);
+            gui_ui_draw_text(&ui, add_coordinate(selected->x, 8),
+                         add_coordinate(selected->y, -14), selected->title,
+                         (int)selected->width - 56, 8, 0);
+        }
         gfx_draw_rect(backbuffer, add_coordinate(selected->x, -1), add_coordinate(selected->y, -20),
                       (int)selected->width + 2, (int)selected->height + 21, WINDOW_BORDER);
     }
     gui_shell_render_overlay(backbuffer);
     draw_cursor(backbuffer, cursor_x, cursor_y);
     gfx_present();
+    redraw_requested = 0;
+    last_render_tick = get_ticks();
     ++frame_count;
     ++frames_since_tick;
     uint64_t now = get_ticks();
@@ -181,6 +208,8 @@ void gui_compositor_dispatch(const gui_event_t *event)
 {
     gui_window_t *windows[GUI_MAX_WINDOWS];
     size_t count = gui_window_snapshot(windows, GUI_MAX_WINDOWS);
+    if (event)
+        gui_compositor_request_redraw();
     if (drag_window && drag_window->id == 0)
         drag_window = NULL;
     if (resize_window && resize_window->id == 0)
@@ -238,7 +267,7 @@ void gui_compositor_dispatch(const gui_event_t *event)
             if (cursor_y < hit->y &&
                 (int64_t)cursor_x >= (int64_t)hit->x + hit->width - 20)
             {
-                gui_event_t close_event = { GUI_EVENT_CLOSE, 0, 0, 0, 0 };
+                gui_event_t close_event = { GUI_EVENT_CLOSE, 0, 0, 0, 0, 0, 0 };
                 gui_window_dispatch(hit, &close_event);
                 return;
             }

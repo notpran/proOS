@@ -5,6 +5,8 @@
 
 void gui_compositor_init(void);
 void gui_compositor_render(void);
+void gui_compositor_request_redraw(void);
+int gui_compositor_needs_redraw(void);
 void gui_compositor_set_cursor(int x, int y);
 void gui_compositor_get_cursor(int *x, int *y);
 void gui_compositor_dispatch(const gui_event_t *event);

@@ -1,8 +1,8 @@
 BUILD_DIR := build
 NASM := nasm
-CROSS_PREFIX := /c/i386-elf-binutils/
+CROSS_PREFIX := /c/devtools/i686-elf-tools-windows/bin/
 TARGET := i686-elf
-CC := $(CROSS_PREFIX)clang.exe
+CC := clang
 AS := $(CROSS_PREFIX)i686-elf-as.exe
 LD := i686-elf-ld
 OBJCOPY := i686-elf-objcopy
@@ -95,10 +95,12 @@ KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/module_symbols.o
 
 GUI_OBJS := $(BUILD_DIR)/gui/graphics.o \
+		    $(BUILD_DIR)/gui/ui.o \
 		    $(BUILD_DIR)/gui/window.o \
 		    $(BUILD_DIR)/gui/compositor.o \
 		    $(BUILD_DIR)/gui/desktop.o \
-		    $(BUILD_DIR)/gui/shell.o
+		    $(BUILD_DIR)/gui/shell.o \
+		    $(BUILD_DIR)/gui/terminal.o
 
 KERNEL_OBJS += $(GUI_OBJS)
 
@@ -201,6 +203,9 @@ iso: $(ISO_IMG)
 
 run-qemu: $(DISK_IMG)
 	qemu-system-i386 -drive format=raw,file=$(DISK_IMG)
+
+run-qemu-test: $(DISK_IMG)
+	/c/Program\ Files/qemu/qemu-system-i386.exe -drive format=raw,file=$(DISK_IMG)
 
 run-debug: $(DISK_IMG)
 	qemu-system-i386 -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log

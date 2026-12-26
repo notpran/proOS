@@ -3,6 +3,7 @@
 #include <limits.h>
 
 #include "vga.h"
+#include "shell.h"
 #include "keyboard.h"
 #include "vfs.h"
 #include "pit.h"
@@ -4067,6 +4068,25 @@ static void shell_execute(char *line)
     {
         vga_write_line("Unknown command. Type 'help'.");
     }
+}
+
+int shell_execute_line(const char *line)
+{
+    char buffer[INPUT_MAX];
+    size_t length = 0;
+    if (!line)
+        return -1;
+    while (line[length] && length + 1u < sizeof(buffer))
+    {
+        buffer[length] = line[length];
+        ++length;
+    }
+    if (line[length] != '\0')
+        return -1;
+    buffer[length] = '\0';
+    history_store(buffer);
+    shell_execute(buffer);
+    return 0;
 }
 
 void shell_run(void)

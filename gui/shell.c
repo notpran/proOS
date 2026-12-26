@@ -27,6 +27,7 @@ static int menu_open;
 static int menu_hover;
 static int dock_hover = -1;
 static int dock_selected = -1;
+static gui_shell_launch_handler_t launch_handler;
 
 static const uint8_t *glyph_for(char value)
 {
@@ -161,6 +162,11 @@ void gui_shell_init(void)
     dock_selected = -1;
 }
 
+void gui_shell_set_launch_handler(gui_shell_launch_handler_t handler)
+{
+    launch_handler = handler;
+}
+
 void gui_shell_render_background(gfx_surface_t *surface)
 {
     if (!surface || !surface->pixels)
@@ -280,7 +286,11 @@ int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
     {
         int item = (cursor_x - dock_x) / (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP);
         if (item >= 0 && item < SHELL_DOCK_ITEMS)
+        {
             dock_selected = item;
+            if (launch_handler)
+                launch_handler((uint32_t)item);
+        }
         return 1;
     }
     return 0;

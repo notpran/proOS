@@ -2,6 +2,7 @@
 #define GUI_DESKTOP_H
 
 #include "input.h"
+#include "window.h"
 
 int gui_desktop_init(void);
 int gui_desktop_show(void);

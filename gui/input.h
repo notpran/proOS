@@ -33,6 +33,8 @@ typedef struct
 #define GUI_KEY_ARROW_DOWN 0x81u
 #define GUI_KEY_ARROW_LEFT 0x82u
 #define GUI_KEY_ARROW_RIGHT 0x83u
+#define GUI_KEY_PAGE_UP 0x84u
+#define GUI_KEY_PAGE_DOWN 0x85u
 #define GUI_KEY_ESCAPE 0x01u
 
 #endif
