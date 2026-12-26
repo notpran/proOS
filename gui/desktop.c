@@ -129,8 +129,8 @@ int gui_desktop_show(void)
 {
     if (gui_desktop_init() < 0)
         return -1;
-    if (gui_compositor_needs_redraw())
-        gui_compositor_render();
+    /* Always redraw so the mouse cursor moves on screen every frame. */
+    gui_compositor_render();
     return 0;
 }
 
