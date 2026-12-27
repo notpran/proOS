@@ -446,17 +446,24 @@ static void append_level_name(char *dst, size_t *pos, size_t cap, uint8_t level)
     append_text(dst, pos, cap, name);
 }
 
+static struct klog_entry klog_sink_snapshot[CONFIG_KLOG_CAPACITY];
+static char klog_sink_line[CONFIG_KLOG_ENTRY_LEN + CONFIG_KLOG_MODULE_NAME_LEN + 48];
+
 void klog_refresh_proc_sink(void)
 {
     if (!proc_sink_enabled)
         return;
+
+    uint32_t flags = save_and_cli();
     if (proc_sink_guard)
+    {
+        restore_flags(flags);
         return;
-
+    }
     proc_sink_guard = 1;
+    restore_flags(flags);
 
-    struct klog_entry entries[CONFIG_KLOG_CAPACITY];
-    size_t count = klog_copy(entries, CONFIG_KLOG_CAPACITY);
+    size_t count = klog_copy(klog_sink_snapshot, CONFIG_KLOG_CAPACITY);
 
     ensure_logs_directory();
 
@@ -465,29 +472,30 @@ void klog_refresh_proc_sink(void)
 
     for (size_t i = 0; i < count; ++i)
     {
-        char line[CONFIG_KLOG_ENTRY_LEN + CONFIG_KLOG_MODULE_NAME_LEN + 48];
         size_t pos = 0;
-        append_char(line, &pos, sizeof(line), '[');
-        append_u32(line, &pos, sizeof(line), entries[i].seq);
-        append_char(line, &pos, sizeof(line), ']');
-        append_char(line, &pos, sizeof(line), ' ');
-        append_level_name(line, &pos, sizeof(line), entries[i].level);
-        append_char(line, &pos, sizeof(line), ' ');
-        append_char(line, &pos, sizeof(line), '(');
-        append_text(line, &pos, sizeof(line), entries[i].module);
-        append_char(line, &pos, sizeof(line), ')');
-        append_char(line, &pos, sizeof(line), ':');
-        append_char(line, &pos, sizeof(line), ' ');
-        append_text(line, &pos, sizeof(line), entries[i].text);
-        line[pos] = '\0';
+        append_char(klog_sink_line, &pos, sizeof(klog_sink_line), '[');
+        append_u32(klog_sink_line, &pos, sizeof(klog_sink_line), klog_sink_snapshot[i].seq);
+        append_char(klog_sink_line, &pos, sizeof(klog_sink_line), ']');
+        append_char(klog_sink_line, &pos, sizeof(klog_sink_line), ' ');
+        append_level_name(klog_sink_line, &pos, sizeof(klog_sink_line), klog_sink_snapshot[i].level);
+        append_char(klog_sink_line, &pos, sizeof(klog_sink_line), ' ');
+        append_char(klog_sink_line, &pos, sizeof(klog_sink_line), '(');
+        append_text(klog_sink_line, &pos, sizeof(klog_sink_line), klog_sink_snapshot[i].module);
+        append_char(klog_sink_line, &pos, sizeof(klog_sink_line), ')');
+        append_char(klog_sink_line, &pos, sizeof(klog_sink_line), ':');
+        append_char(klog_sink_line, &pos, sizeof(klog_sink_line), ' ');
+        append_text(klog_sink_line, &pos, sizeof(klog_sink_line), klog_sink_snapshot[i].text);
+        klog_sink_line[pos] = '\0';
 
-        enum log_sink_kind target = classify_log_sink(entries[i].module, entries[i].text);
+        enum log_sink_kind target = classify_log_sink(klog_sink_snapshot[i].module, klog_sink_snapshot[i].text);
         const char *path = log_sink_paths[(size_t)target];
-        vfs_append(path, line, pos);
+        vfs_append(path, klog_sink_line, pos);
         vfs_append(path, "\n", 1);
     }
 
+    flags = save_and_cli();
     proc_sink_guard = 0;
+    restore_flags(flags);
 }
 
 void klog_enable_proc_sink(void)

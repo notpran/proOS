@@ -822,12 +822,30 @@ int virtio_gpu_resource_unmap_blob(struct virtio_gpu_resource *resource)
     return gpu_send_nodata(&request, (uint32_t)sizeof(request), NULL, 0);
 }
 
+int virtio_gpu_present_resource_region(struct virtio_gpu_resource *resource,
+                                       uint32_t x, uint32_t y, uint32_t width,
+                                       uint32_t height)
+{
+    uint64_t offset;
+
+    if (!resource || !resource->created || !resource->attached || width == 0 ||
+        height == 0 || x >= resource->width || y >= resource->height ||
+        width > resource->width - x || height > resource->height - y)
+        return -1;
+    /* Transfer full-width band covering [y, y + height) so backing layout
+     * stays contiguous across every Virtio-GPU host implementation, then
+     * flush only the exact damaged rectangle. */
+    offset = (uint64_t)y * resource->width * sizeof(uint32_t);
+    if (virtio_gpu_transfer_to_host_2d(resource, 0, y, resource->width, height,
+                                       offset) < 0)
+        return -1;
+    return virtio_gpu_resource_flush(resource, x, y, width, height);
+}
+
 int virtio_gpu_present_resource(struct virtio_gpu_resource *resource)
 {
     if (!resource)
         return -1;
-    if (virtio_gpu_transfer_to_host_2d(resource, 0, 0, resource->width,
-                                       resource->height, 0) < 0)
-        return -1;
-    return virtio_gpu_resource_flush(resource, 0, 0, resource->width, resource->height);
+    return virtio_gpu_present_resource_region(resource, 0, 0, resource->width,
+                                              resource->height);
 }

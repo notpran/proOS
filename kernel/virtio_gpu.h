@@ -126,6 +126,12 @@ int virtio_gpu_resource_flush(struct virtio_gpu_resource *resource,
 /* Transfer + flush the whole resource (the common present path). */
 int virtio_gpu_present_resource(struct virtio_gpu_resource *resource);
 
+/* Transfer + flush a rectangle. The backing must be tightly packed
+ * (stride == width * 4); offset is derived from the rectangle. */
+int virtio_gpu_present_resource_region(struct virtio_gpu_resource *resource,
+                                       uint32_t x, uint32_t y, uint32_t width,
+                                       uint32_t height);
+
 /* ---- 3D / VirGL command subset (requires VIRTIO_GPU_F_VIRGL) ---- */
 
 int virtio_gpu_has_virgl(void);

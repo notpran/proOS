@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "pci.h"
+#include "spinlock.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -81,6 +82,7 @@ struct virtio_queue
     struct virtio_ring_desc *desc;
     struct virtio_ring_avail *avail;
     struct virtio_ring_used *used;
+    spinlock_t lock;
     uint16_t size;
     uint16_t index;
     uint16_t notify_off;

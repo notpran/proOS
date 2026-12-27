@@ -24,11 +24,25 @@
 #define VIRTIO_COMMON_QUEUE_DEVICE 0x30u
 
 #define VIRTIO_QUEUE_MAX_SIZE 256u
-#define VIRTIO_SUBMIT_POLL_LIMIT 200000000u
+#define VIRTIO_SUBMIT_POLL_LIMIT 20000000u
+#define VIRTIO_DMA_ALIGN 4096u
 
-static inline void virtio_barrier(void)
+static inline void virtio_compiler_barrier(void)
 {
     __asm__ __volatile__("" ::: "memory");
+}
+
+/* Full hardware memory fence safe on all i686 CPUs (no SSE required). */
+static inline void virtio_mb(void)
+{
+    __asm__ __volatile__("lock; addl $0, (%%esp)" ::: "memory", "cc");
+}
+
+static void virtio_zero_bytes(void *ptr, size_t len)
+{
+    uint8_t *dst = (uint8_t *)ptr;
+    for (size_t i = 0; i < len; ++i)
+        dst[i] = 0;
 }
 
 static uint8_t common_read8(const struct virtio_device *dev, uint32_t offset)
@@ -301,14 +315,18 @@ int virtio_queue_setup(struct virtio_device *dev, uint16_t queue_index,
     used_bytes = sizeof(uint16_t) * 2u + (size_t)size * sizeof(struct virtio_ring_used_elem) +
                  sizeof(uint16_t);
 
-    queue->desc = (struct virtio_ring_desc *)kalloc_zero(desc_bytes);
-    queue->avail = (struct virtio_ring_avail *)kalloc_zero(avail_bytes);
-    queue->used = (struct virtio_ring_used *)kalloc_zero(used_bytes);
+    queue->desc = (struct virtio_ring_desc *)kalloc_aligned(desc_bytes, VIRTIO_DMA_ALIGN);
+    queue->avail = (struct virtio_ring_avail *)kalloc_aligned(avail_bytes, VIRTIO_DMA_ALIGN);
+    queue->used = (struct virtio_ring_used *)kalloc_aligned(used_bytes, VIRTIO_DMA_ALIGN);
     if (!queue->desc || !queue->avail || !queue->used)
     {
         virtio_queue_cleanup(queue);
         return -1;
     }
+    virtio_zero_bytes(queue->desc, desc_bytes);
+    virtio_zero_bytes(queue->avail, avail_bytes);
+    virtio_zero_bytes(queue->used, used_bytes);
+    spinlock_init(&queue->lock);
 
     queue->size = size;
     queue->index = queue_index;
@@ -321,7 +339,7 @@ int virtio_queue_setup(struct virtio_device *dev, uint16_t queue_index,
     common_write64(dev, VIRTIO_COMMON_QUEUE_DRIVER, (uint64_t)(uintptr_t)queue->avail);
     common_write64(dev, VIRTIO_COMMON_QUEUE_DEVICE, (uint64_t)(uintptr_t)queue->used);
     common_write16(dev, VIRTIO_COMMON_QUEUE_MSIX_VECTOR, 0xFFFFu);
-    virtio_barrier();
+    virtio_mb();
     common_write16(dev, VIRTIO_COMMON_QUEUE_ENABLE, 1u);
     queue->notify_off = common_read16(dev, VIRTIO_COMMON_QUEUE_NOTIFY_OFF);
     return 0;
@@ -331,9 +349,9 @@ void virtio_queue_cleanup(struct virtio_queue *queue)
 {
     if (!queue)
         return;
-    kfree(queue->desc);
-    kfree(queue->avail);
-    kfree(queue->used);
+    kfree_aligned(queue->desc);
+    kfree_aligned(queue->avail);
+    kfree_aligned(queue->used);
     queue->desc = NULL;
     queue->avail = NULL;
     queue->used = NULL;
@@ -346,12 +364,17 @@ int virtio_queue_submit(struct virtio_device *dev, struct virtio_queue *queue,
     uint16_t slot;
     volatile uint16_t *notify_addr;
     uint32_t poll;
+    uint32_t irq_flags;
 
     if (!dev || !queue || !sg || sg_count == 0 || sg_count > queue->size)
         return -1;
     if (!queue->desc || !queue->avail || !queue->used || !dev->notify_cfg)
         return -1;
 
+    spinlock_lock_irqsave(&queue->lock, &irq_flags);
+
+    /* next_avail is the descriptor cursor and always stays inside the
+     * descriptor table. avail->idx is the free-running request counter. */
     head = queue->next_avail;
     for (size_t i = 0; i < sg_count; ++i)
     {
@@ -369,27 +392,36 @@ int virtio_queue_submit(struct virtio_device *dev, struct virtio_queue *queue,
      * of descriptors consumed by previous chains. */
     slot = (uint16_t)(queue->avail->idx % queue->size);
     queue->avail->ring[slot] = head;
-    virtio_barrier();
+    virtio_compiler_barrier();
     queue->avail->idx = (uint16_t)(queue->avail->idx + 1u);
-    virtio_barrier();
+    virtio_mb();
 
     notify_addr = (volatile uint16_t *)(dev->notify_cfg +
                                         (uintptr_t)queue->notify_off * dev->notify_multiplier);
     *notify_addr = queue->index;
-    virtio_barrier();
+    virtio_mb();
 
     for (poll = 0; poll < VIRTIO_SUBMIT_POLL_LIMIT; ++poll)
     {
-        if (queue->used->idx != queue->last_used)
+        uint16_t used_idx = queue->used->idx;
+        if (used_idx != queue->last_used)
         {
+            virtio_mb();
             uint16_t used_index = (uint16_t)(queue->last_used % queue->size);
-            if (queue->used->ring[used_index].id != head)
-                return -1;
+            uint32_t used_id = queue->used->ring[used_index].id;
             queue->last_used = (uint16_t)(queue->last_used + 1u);
-            queue->next_avail = (uint16_t)(queue->next_avail + sg_count);
+            queue->next_avail = (uint16_t)((queue->next_avail + sg_count) % queue->size);
+            spinlock_unlock_irqrestore(&queue->lock, irq_flags);
+            if (used_id != head)
+            {
+                klog_error("virtio: used descriptor id mismatch");
+                return -1;
+            }
             return 0;
         }
+        __asm__ __volatile__("pause");
     }
+    spinlock_unlock_irqrestore(&queue->lock, irq_flags);
     klog_error("virtio: queue submit timed out");
     return -1;
 }

@@ -23,8 +23,16 @@ static size_t local_strlen(const char *s)
 static int pit_start(struct device_node *node)
 {
     (void)node;
-    pit_init(100);
-    klog_info("pit.driver: configured at 100 Hz");
+    uint32_t hz = pit_get_frequency();
+    if (hz == 0)
+    {
+        pit_init(PIT_DEFAULT_HZ);
+        hz = pit_get_frequency();
+    }
+    if (hz >= 250u)
+        klog_info("pit.driver: preserving kernel PIT at 250+ Hz");
+    else
+        klog_info("pit.driver: active");
     return 0;
 }
 
@@ -75,7 +83,7 @@ int module_init(void)
         return -1;
     }
 
-    const char *status = "pit: 100Hz\n";
+    const char *status = "pit: 250Hz\n";
     vfs_write_file("/Devices/pit0.status", status, local_strlen(status));
 
     return 0;
