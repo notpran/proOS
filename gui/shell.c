@@ -31,9 +31,14 @@
 #define SHELL_DOCK_ICON 0x00D5E7F2u
 #define SHELL_DOCK_HOVER 0x00F2B84Bu
 #define SHELL_DOCK_SELECTED 0x0058C4B6u
-#define SHELL_DOCK_BUILTIN_ITEMS 5
-#define SHELL_DOCK_ITEM_WIDTH 48
-#define SHELL_DOCK_GAP 6
+/* The dock is a plain app launcher: the 4 built-in apps below, then one
+ * tile per installed .PMD package -- nothing else, and no empty slots.
+ * Tiles are sized to the 28px icon (36px slot, 4px gap) so there is no
+ * dead space around or between icons. */
+#define SHELL_DOCK_BUILTIN_ITEMS 4
+#define SHELL_DOCK_ITEM_WIDTH 36
+#define SHELL_DOCK_GAP 4
+#define SHELL_DOCK_PANEL_HEIGHT 44
 #define SHELL_DOCK_ICON_SIZE 28
 #define SHELL_DOCK_MAX_APPS 8
 #define SHELL_DOCK_RESCAN_TICKS 200u
@@ -159,11 +164,49 @@ void gui_shell_draw_text(gfx_surface_t *surface, int x, int y, const char *text,
     draw_text(surface, x, y, text, color);
 }
 
-/* Built-in dock, left to right: Files, Browser, Terminal, Wiki, Editor.
- * Files/Browser launch their bundled PMD apps (or the installed copy). */
+/* Built-in dock, left to right: Files, Browser, Terminal, Editor.
+ * Files/Browser launch their bundled PMD apps (or the installed copy).
+ * The Wiki used to be a 5th dock tile; it now lives in the top-left menu
+ * ("Wiki (help)"), so the dock only holds things that launch apps. */
 static const char *dock_builtin_names[SHELL_DOCK_BUILTIN_ITEMS] = {
-    "Files", "Browser", "Terminal", "Wiki", "Editor"
+    "Files", "Browser", "Terminal", "Editor"
 };
+
+/* Installed .PMD copies of the 4 built-ins must not get a second tile:
+ * the built-in tile already launches the installed copy when present
+ * (dock_launch_app). These ids are the manifest ids of those packages. */
+static const char *dock_builtin_ids[SHELL_DOCK_BUILTIN_ITEMS] = {
+    "files", "browser", "terminal", "editor"
+};
+
+/* Entry path of the installed copy of each built-in (empty if not
+ * installed), filled by dock_scan_apps(). Built-in tiles launch these
+ * when present, even though they get no tile of their own. */
+static char dock_builtin_entry[SHELL_DOCK_BUILTIN_ITEMS][PMD_PACKAGE_APP_PATH_MAX];
+
+static int dock_builtin_index(const char *id)
+{
+    for (size_t b = 0; b < SHELL_DOCK_BUILTIN_ITEMS; ++b)
+    {
+        const char *want = dock_builtin_ids[b];
+        size_t i = 0;
+        while (id[i] && want[i])
+        {
+            char a = id[i];
+            char c = want[i];
+            if (a >= 'A' && a <= 'Z')
+                a = (char)(a - 'A' + 'a');
+            if (c >= 'A' && c <= 'Z')
+                c = (char)(c - 'A' + 'a');
+            if (a != c)
+                break;
+            ++i;
+        }
+        if (id[i] == '\0' && want[i] == '\0')
+            return (int)b;
+    }
+    return -1;
+}
 
 static int dock_str_equal(const char *a, const char *b)
 {
@@ -177,6 +220,9 @@ static int dock_str_equal(const char *a, const char *b)
 
 static int dock_launch_app(const char *id, const char *bundled_entry)
 {
+    int builtin = dock_builtin_index(id);
+    if (builtin >= 0 && dock_builtin_entry[builtin][0])
+        return pmd_package_launch(dock_builtin_entry[builtin]);
     for (size_t i = 0; i < dock_app_count; ++i)
     {
         if (dock_str_equal(dock_apps[i].id, id))
@@ -190,13 +236,14 @@ static int dock_launch_app(const char *id, const char *bundled_entry)
 static const char dock_wiki_text[] =
     "proOS Developer Wiki\n"
     "====================\n\n"
-    "DOCK (simple, always there)\n"
+    "DOCK (app launcher: the 4 built-ins, then installed .PMD apps)\n"
     "  Files    browse Disk0, /Users and /Temp\n"
     "  Browser  lightweight text browser (local file:// pages)\n"
     "  Terminal shell: help, ls, cat, pkg, net, run\n"
-    "  Wiki     this page\n"
-    "  Editor   text editor for /Users/ and /Temp/ files\n"
-    "Installed .PMD apps appear after the built-ins.\n\n"
+    "  Editor   open .md/.txt files from any folder (Disk0, /Users, /Temp);\n"
+    "           folders tree on the left, up to 4 files open as tabs\n"
+    "This wiki is in the top-left menu now. Installed copies of the 4\n"
+    "built-ins launch from their built-in tile (no duplicate tiles).\n\n"
     "YOUR DATA\n"
     "  /Volumes/Disk0  boot FAT volume (bundles incl. CUSTOM.PMD)\n"
     "  /Users/         your documents (Editor/Open, survives in RAMFS)\n"
@@ -263,16 +310,9 @@ static void draw_icon(gfx_surface_t *surface, int x, int y, int item, uint32_t c
         gfx_fill_rect(surface, x + 6, y + 6, 16, 5, SHELL_MENU_COLOR);
         gfx_fill_rect(surface, x + 6, y + 15, 16, 7, SHELL_MENU_COLOR);
     }
-    else if (item == 3)
-    {
-        /* Wiki: open book / question page */
-        gfx_fill_rect(surface, x + 7, y + 5, 14, 18, SHELL_MENU_COLOR);
-        gfx_fill_rect(surface, x + 10, y + 10, 8, 2, color);
-        gfx_fill_rect(surface, x + 10, y + 15, 8, 2, color);
-    }
     else
     {
-        /* Editor: pencil on page */
+        /* Editor (4th built-in): pencil on page */
         gfx_fill_rect(surface, x + 6, y + 6, 16, 16, SHELL_MENU_COLOR);
         gfx_draw_line(surface, x + 8, y + 20, x + 19, y + 9, color);
         gfx_draw_line(surface, x + 17, y + 7, x + 21, y + 11, color);
@@ -345,15 +385,37 @@ static void dock_scan_apps(void)
 {
     /* Static: the GUI thread stack is only CONFIG_PROC_STACK_SIZE (4 KiB)
      * and this array alone is ~2.5 KiB. */
-    static struct pmd_package_app found[SHELL_DOCK_MAX_APPS];
+    /* +BUILTIN: the 4 installed built-ins occupy found[] slots too. */
+    static struct pmd_package_app found[SHELL_DOCK_MAX_APPS + SHELL_DOCK_BUILTIN_ITEMS];
     size_t count = 0;
     dock_app_count = 0;
-    if (pmd_package_enumerate(NULL, found, SHELL_DOCK_MAX_APPS, &count) != 0)
+    for (size_t b = 0; b < SHELL_DOCK_BUILTIN_ITEMS; ++b)
+        dock_builtin_entry[b][0] = '\0';
+    if (pmd_package_enumerate(NULL, found, sizeof(found) / sizeof(found[0]), &count) != 0)
         return;
-    for (size_t i = 0; i < count; ++i)
+    size_t kept = 0;
+    for (size_t i = 0; i < count && kept < SHELL_DOCK_MAX_APPS; ++i)
     {
-        dock_app_t *app = &dock_apps[i];
         size_t j;
+        dock_app_t *app;
+        /* Installed copies of the 4 built-ins get no tile (the built-in
+         * tile launches them), but remember their entry path for it. */
+        {
+            int builtin = dock_builtin_index(found[i].id);
+            if (builtin >= 0)
+            {
+                size_t p = 0;
+                while (found[i].entry_path[p] &&
+                       p + 1u < sizeof(dock_builtin_entry[builtin]))
+                {
+                    dock_builtin_entry[builtin][p] = found[i].entry_path[p];
+                    ++p;
+                }
+                dock_builtin_entry[builtin][p] = '\0';
+                continue;
+            }
+        }
+        app = &dock_apps[kept++];
         for (j = 0; found[i].id[j] && j + 1u < sizeof(app->id); ++j)
             app->id[j] = found[i].id[j];
         app->id[j] = '\0';
@@ -367,7 +429,7 @@ static void dock_scan_apps(void)
         app->has_icon = found[i].icon_path[0] != '\0' &&
                         dock_decode_bmp(found[i].icon_path, app->icon_pixels);
     }
-    dock_app_count = count;
+    dock_app_count = kept;
 }
 
 static int dock_item_count(int surface_width)
@@ -390,12 +452,13 @@ static void dock_geometry(const gfx_surface_t *surface, int *x, int *y, int *wid
 
 static int dock_hit_item(int cursor_x, int cursor_y, int dock_x, int dock_y, int count)
 {
-    if (cursor_y < dock_y || cursor_y >= dock_y + 58)
+    if (cursor_y < dock_y || cursor_y >= dock_y + SHELL_DOCK_PANEL_HEIGHT)
         return -1;
     for (int item = 0; item < count; ++item)
     {
-        int item_x = dock_x + item * (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP) + 10;
-        if (cursor_x >= item_x - 4 && cursor_x < item_x + SHELL_DOCK_ITEM_WIDTH - 4)
+        /* Whole slot (icon plus its 4px margins) is the click target. */
+        int item_x = dock_x + item * (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP);
+        if (cursor_x >= item_x && cursor_x < item_x + SHELL_DOCK_ITEM_WIDTH)
             return item;
     }
     return -1;
@@ -493,7 +556,7 @@ static void ui_bar_text(gfx_surface_t *surface, int x, int y, const char *text,
 }
 
 #define SHELL_MENU_ITEM_HEIGHT 22
-#define SHELL_MENU_ITEM_COUNT  4
+#define SHELL_MENU_ITEM_COUNT  5
 #define SHELL_MENU_WIDTH       168
 #define SHELL_MENU_HEIGHT      (SHELL_MENU_ITEM_COUNT * SHELL_MENU_ITEM_HEIGHT + 8)
 
@@ -584,24 +647,28 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
     {
         int dock_count;
         dock_geometry(surface, &dock_x, &dock_y, &dock_width, &dock_count);
-        gfx_fill_rect(surface, dock_x - 8, dock_y, dock_width + 16, 58, SHELL_DOCK_COLOR);
-        gfx_draw_rect(surface, dock_x - 8, dock_y, dock_width + 16, 58, SHELL_DOCK_EDGE);
+        gfx_fill_rect(surface, dock_x - 8, dock_y, dock_width + 16,
+                      SHELL_DOCK_PANEL_HEIGHT, SHELL_DOCK_COLOR);
+        gfx_draw_rect(surface, dock_x - 8, dock_y, dock_width + 16,
+                      SHELL_DOCK_PANEL_HEIGHT, SHELL_DOCK_EDGE);
         for (int item = 0; item < dock_count; ++item)
         {
-            int item_x = dock_x + item * (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP) + 10;
+            /* Icon centred in its slot: (36-28)/2 = 4px each side. */
+            int item_x = dock_x + item * (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP) + 4;
+            int icon_y = dock_y + (SHELL_DOCK_PANEL_HEIGHT - SHELL_DOCK_ICON_SIZE) / 2;
             if (item < SHELL_DOCK_BUILTIN_ITEMS)
             {
                 uint32_t color = item == dock_selected ? SHELL_DOCK_SELECTED : SHELL_DOCK_ICON;
                 if (item == dock_hover)
                     color = SHELL_DOCK_HOVER;
-                draw_icon(surface, item_x, dock_y + 14, item, color);
+                draw_icon(surface, item_x, icon_y, item, color);
             }
             else
             {
                 const dock_app_t *app = &dock_apps[(size_t)(item - SHELL_DOCK_BUILTIN_ITEMS)];
-                draw_app_icon(surface, item_x, dock_y + 14, app);
+                draw_app_icon(surface, item_x, icon_y, app);
                 if (item == dock_hover)
-                    gfx_draw_rect(surface, item_x - 2, dock_y + 12,
+                    gfx_draw_rect(surface, item_x - 2, icon_y - 2,
                                   SHELL_DOCK_ICON_SIZE + 4, SHELL_DOCK_ICON_SIZE + 4,
                                   SHELL_DOCK_HOVER);
             }
@@ -627,6 +694,7 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
     {
         static const char *const items[SHELL_MENU_ITEM_COUNT] = {
             "About proOS",
+            "Wiki (help)",
             "Log Out (CLI)",
             "Reboot",
             "Shut Down"
@@ -640,7 +708,7 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
             int iy = GUI_SHELL_MENU_HEIGHT + 4 + i * SHELL_MENU_ITEM_HEIGHT;
             int active = (menu_hover == i);
             uint32_t row_bg = active ? 0x00304763u : SHELL_MENU_PANEL;
-            uint32_t row_fg = (i == 3) ? 0x00F87171u : SHELL_MENU_TEXT;
+            uint32_t row_fg = (i == 4) ? 0x00F87171u : SHELL_MENU_TEXT;
             if (active)
                 gfx_fill_rect(surface, 10, iy, SHELL_MENU_WIDTH - 4,
                               SHELL_MENU_ITEM_HEIGHT, row_bg);
@@ -695,16 +763,23 @@ int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
         }
         if (choice == 1)
         {
-            cli_request_recovery();
+            /* Wiki moved here from the dock: dock holds apps only. */
+            if (dock_open_wiki() < 0)
+                klog_error("gui: failed to open Wiki");
             return 1;
         }
         if (choice == 2)
+        {
+            cli_request_recovery();
+            return 1;
+        }
+        if (choice == 3)
         {
             klog_info("gui: reboot requested from menu");
             outb(0x64, 0xFE);
             return 1;
         }
-        if (choice == 3)
+        if (choice == 4)
         {
             klog_info("gui: shutdown requested from menu");
             power_shutdown();
@@ -734,9 +809,7 @@ int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
         }
         else if (dock_item == 2 && gui_terminal_open() < 0)
             klog_error("gui: failed to open dock terminal");
-        else if (dock_item == 3 && dock_open_wiki() < 0)
-            klog_error("gui: failed to open Wiki");
-        else if (dock_item == 4 && gui_editor_open() < 0)
+        else if (dock_item == 3 && gui_editor_open() < 0)
             klog_error("gui: failed to open Editor");
         else if (dock_item >= SHELL_DOCK_BUILTIN_ITEMS &&
                  dock_item < SHELL_DOCK_BUILTIN_ITEMS + (int)dock_app_count)

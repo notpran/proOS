@@ -32,6 +32,9 @@ QEMU_VIDEO_FLAGS :=
 # DNS 10.0.2.3, host reachable at 10.0.2.2. Gives the e1000 kernel stack
 # a live network to run TCP/HTTP against.
 QEMU_NET_FLAGS := -device e1000,netdev=net0 -netdev user,id=net0
+# proOS targets a 16 MiB machine: kernel/memory.c sizes the heap to fit
+# inside 16 MiB, so pin QEMU to -m 16 instead of its larger default.
+QEMU_MEM_FLAGS := -m 16
 ifeq ($(OS),Linux)
     QEMU_RUN_ENV := GDK_BACKEND=x11
     # Virtio-GPU gives a true 1920x1080 scanout that fills the window.
@@ -342,22 +345,22 @@ $(ISO_IMG): $(DISK_IMG)
 iso: $(ISO_IMG)
 
 run-qemu: $(DISK_IMG)
-	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG) $(QEMU_NET_FLAGS)
+	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_MEM_FLAGS) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG) $(QEMU_NET_FLAGS)
 
 run-qemu-virtio: $(DISK_IMG)
-	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -drive format=raw,file=$(DISK_IMG) $(QEMU_NET_FLAGS)
+	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_MEM_FLAGS) -vga none -device virtio-gpu-pci -drive format=raw,file=$(DISK_IMG) $(QEMU_NET_FLAGS)
 
 run-qemu-virtio-serial: $(DISK_IMG)
-	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -serial stdio -drive format=raw,file=$(DISK_IMG) $(QEMU_NET_FLAGS)
+	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_MEM_FLAGS) -vga none -device virtio-gpu-pci -serial stdio -drive format=raw,file=$(DISK_IMG) $(QEMU_NET_FLAGS)
 
 run-debug: $(DISK_IMG)
-	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
+	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_MEM_FLAGS) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
 
 run-debug-virtio: $(DISK_IMG)
-	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -serial stdio -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d guest_errors,cpu_reset -D qemu.log
+	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_MEM_FLAGS) -vga none -device virtio-gpu-pci -serial stdio -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d guest_errors,cpu_reset -D qemu.log
 
 run-gdb: $(DISK_IMG)
-	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -serial stdio -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -s -S
+	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_MEM_FLAGS) -vga none -device virtio-gpu-pci -serial stdio -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -s -S
 
 gdb: $(KERNEL_ELF)
 	gdb -x tools/gdb_kernel.gdb

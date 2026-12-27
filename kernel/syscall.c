@@ -155,7 +155,9 @@ static int copy_user_string(char *destination, size_t capacity,
 
 static int pmd_user_path_valid(const char *path)
 {
-    static const char *const roots[] = { "/Users/", "/Temp/" };
+    /* Writable roots for apps. /Volumes/ was missing, so apps could read a
+     * .md file on Disk0 but never save edits to it. */
+    static const char *const roots[] = { "/Users/", "/Temp/", "/Volumes/" };
     int allowed = 0;
     for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i)
     {
