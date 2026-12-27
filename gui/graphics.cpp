@@ -25,30 +25,83 @@
 
 namespace {
 
-/* Copy a surface into the VBE linear framebuffer. */
-bool present_to_vbe(const gfx_surface_t &surface)
+/* Fast 32-bit block fill and copy helpers using x86 string instructions.
+ * Noticeably faster than scalar loops in both QEMU TCG and real hardware. */
+inline void fill_u32(uint32_t *dst, uint32_t value, uint32_t count)
+{
+    if (count == 0)
+        return;
+    __asm__ __volatile__("cld; rep stosl"
+                         : "+D"(dst), "+c"(count)
+                         : "a"(value)
+                         : "memory");
+}
+
+inline void copy_u32(uint32_t *dst, const uint32_t *src, uint32_t count)
+{
+    if (count == 0)
+        return;
+    __asm__ __volatile__("cld; rep movsl"
+                         : "+D"(dst), "+S"(src), "+c"(count)
+                         :
+                         : "memory");
+}
+
+/* Copy a rectangle of a surface into the VBE linear framebuffer. */
+bool present_to_vbe_region(const gfx_surface_t &surface, int x, int y, int width, int height)
 {
     uint32_t *front;
     int native_color;
-    uint32_t rows;
-    uint32_t cols;
+    int64_t left = x;
+    int64_t top = y;
+    int64_t right = left + width;
+    int64_t bottom = top + height;
 
-    if (!surface.pixels || !vbe_available())
+    if (!surface.pixels || !vbe_available() || width <= 0 || height <= 0)
         return false;
     front = vbe_framebuffer();
     if (!front)
         return false;
+    if (left < 0)
+        left = 0;
+    if (top < 0)
+        top = 0;
+    if (right > (int64_t)surface.width || right > (int64_t)vbe_width())
+        right = left + ((int64_t)surface.width < (int64_t)vbe_width() ? (int64_t)surface.width
+                                                                       : (int64_t)vbe_width()) -
+                left;
+    if (bottom > (int64_t)surface.height || bottom > (int64_t)vbe_height())
+        bottom = top + ((int64_t)surface.height < (int64_t)vbe_height()
+                            ? (int64_t)surface.height
+                            : (int64_t)vbe_height()) -
+                 top;
+    if (right <= left || bottom <= top)
+        return true;
     native_color = vbe_color_is_native();
-    rows = surface.height < vbe_height() ? surface.height : vbe_height();
-    cols = surface.width < vbe_width() ? surface.width : vbe_width();
-    for (uint32_t row = 0; row < rows; ++row)
+    for (int64_t row = top; row < bottom; ++row)
     {
-        uint32_t *dst = (uint32_t *)((uint8_t *)front + (size_t)row * vbe_pitch());
-        const uint32_t *src = surface.pixels + (size_t)row * surface.stride;
-        for (uint32_t col = 0; col < cols; ++col)
-            dst[col] = native_color ? src[col] : vbe_pack_color(src[col]);
+        uint8_t *dst_row = (uint8_t *)front + (size_t)row * vbe_pitch() +
+                           (size_t)left * sizeof(uint32_t);
+        const uint32_t *src = surface.pixels + (size_t)row * surface.stride + (size_t)left;
+        uint32_t count = (uint32_t)(right - left);
+        if (native_color)
+        {
+            copy_u32((uint32_t *)dst_row, src, count);
+        }
+        else
+        {
+            uint32_t *dst = (uint32_t *)dst_row;
+            for (uint32_t col = 0; col < count; ++col)
+                dst[col] = vbe_pack_color(src[col]);
+        }
     }
     return true;
+}
+
+/* Copy a whole surface into the VBE linear framebuffer. */
+bool present_to_vbe(const gfx_surface_t &surface)
+{
+    return present_to_vbe_region(surface, 0, 0, (int)surface.width, (int)surface.height);
 }
 
 struct SoftwareBackendState
@@ -78,6 +131,7 @@ int software_init(gfx_backend *backend)
     backend->state = state;
     backend->width = width;
     backend->height = height;
+    backend->capabilities = GFX_BACKEND_CAP_REGION_PRESENT;
     return 0;
 }
 
@@ -95,6 +149,14 @@ int software_present(gfx_backend *backend, const gfx_surface_t *surface)
     return present_to_vbe(*surface) ? 0 : -1;
 }
 
+int software_present_region(gfx_backend *backend, const gfx_surface_t *surface,
+                            int x, int y, int width, int height)
+{
+    if (!backend || !surface)
+        return -1;
+    return present_to_vbe_region(*surface, x, y, width, height) ? 0 : -1;
+}
+
 void software_destroy(gfx_backend *backend)
 {
     if (!backend)
@@ -110,6 +172,7 @@ const gfx_backend_ops_t software_ops = {
     software_attach_backbuffer,
     software_present,
     software_destroy,
+    software_present_region,
 };
 
 class GraphicsCore {
@@ -173,11 +236,11 @@ public:
     {
         if (!clip(surface, &x, &y, &width, &height))
             return;
+        uint32_t count = (uint32_t)width;
         for (int row = 0; row < height; ++row)
         {
             uint32_t *dst = surface->pixels + (size_t)(y + row) * surface->stride + x;
-            for (int col = 0; col < width; ++col)
-                dst[col] = color;
+            fill_u32(dst, color, count);
         }
     }
 
@@ -272,8 +335,7 @@ public:
             const uint32_t *in = src->pixels + (size_t)(source_y + row) * src->stride + (size_t)source_x;
             if (opacity == 255u)
             {
-                for (int64_t col = 0; col < width; ++col)
-                    out[col] = in[col];
+                copy_u32(out, in, (uint32_t)width);
             }
             else
             {
@@ -299,11 +361,79 @@ public:
     {
         if (!ready_)
             return;
+        ++present_count_;
         if (backend_ && gfx_backend_present(backend_, &backbuffer_) == 0)
+        {
+            ++full_present_count_;
             return;
+        }
         /* Fallback (e.g. Virtio submit failed but a VBE mode exists). */
+        ++fallback_present_count_;
         (void)present_to_vbe(backbuffer_);
     }
+
+    void present_region(int x, int y, int width, int height)
+    {
+        if (!ready_)
+            return;
+        if (!clip(&backbuffer_, &x, &y, &width, &height))
+            return;
+        ++present_count_;
+        if (backend_ && gfx_backend_present_region(backend_, &backbuffer_, x, y, width,
+                                                    height) == 0)
+        {
+            ++region_present_count_;
+            return;
+        }
+        if (backend_ && gfx_backend_present(backend_, &backbuffer_) == 0)
+        {
+            ++full_present_count_;
+            return;
+        }
+        ++fallback_present_count_;
+        (void)present_to_vbe_region(backbuffer_, x, y, width, height);
+    }
+
+    void set_target_fps(uint32_t fps)
+    {
+        if (fps < 1u)
+            fps = 1u;
+        if (fps > 120u)
+            fps = 120u;
+        target_fps_ = fps;
+    }
+
+    uint32_t target_fps() const { return target_fps_; }
+
+    void update_frame_stats(uint32_t actual_fps, uint32_t dropped_frames,
+                            uint32_t last_frame_ticks)
+    {
+        actual_fps_ = actual_fps;
+        dropped_frames_ = dropped_frames;
+        last_frame_ticks_ = last_frame_ticks;
+    }
+
+    void fill_stats(gfx_stats_t *out) const
+    {
+        if (!out)
+            return;
+        out->width = framebuffer_.width;
+        out->height = framebuffer_.height;
+        out->pitch = framebuffer_.pitch;
+        out->capabilities = backend_capabilities();
+        out->present_count = present_count_;
+        out->region_present_count = region_present_count_;
+        out->full_present_count = full_present_count_;
+        out->fallback_present_count = fallback_present_count_;
+        out->target_fps = target_fps_;
+        out->actual_fps = actual_fps_;
+        out->dropped_frames = dropped_frames_;
+        out->last_frame_ticks = last_frame_ticks_;
+        out->double_buffered =
+            (backend_capabilities() & GFX_BACKEND_CAP_DOUBLE_BUFFER) != 0 ? 1u : 0u;
+    }
+
+    uint32_t backend_capabilities() const { return backend_ ? backend_->capabilities : 0; }
 
     int backend_kind() const { return backend_ && backend_->ops ? (int)backend_->ops->kind : 0; }
     const char *backend_name() const
@@ -429,6 +559,14 @@ private:
     gfx_surface_t backbuffer_{};
     gfx_backend *backend_ = nullptr;
     bool ready_ = false;
+    uint32_t present_count_ = 0;
+    uint32_t region_present_count_ = 0;
+    uint32_t full_present_count_ = 0;
+    uint32_t fallback_present_count_ = 0;
+    uint32_t target_fps_ = 60u;
+    uint32_t actual_fps_ = 0;
+    uint32_t dropped_frames_ = 0;
+    uint32_t last_frame_ticks_ = 0;
 };
 
 GraphicsCore core;
@@ -467,6 +605,14 @@ int gfx_backend_present(gfx_backend *backend, const gfx_surface_t *surface)
                : -1;
 }
 
+int gfx_backend_present_region(gfx_backend *backend, const gfx_surface_t *surface,
+                               int x, int y, int width, int height)
+{
+    return backend && backend->ops && backend->ops->present_region && surface
+               ? backend->ops->present_region(backend, surface, x, y, width, height)
+               : -1;
+}
+
 void gfx_backend_destroy(gfx_backend *backend)
 {
     if (backend && backend->ops && backend->ops->destroy)
@@ -478,6 +624,11 @@ void gfx_backend_destroy(gfx_backend *backend)
 int gfx_init(void) { return core.init() ? 0 : -1; }
 int gfx_backend_kind(void) { return core.backend_kind(); }
 const char *gfx_backend_name(void) { return core.backend_name(); }
+uint32_t gfx_backend_capabilities(void) { return core.backend_capabilities(); }
+int gfx_supports_virgl(void)
+{
+    return (core.backend_capabilities() & GFX_BACKEND_CAP_VIRGL) != 0 ? 1 : 0;
+}
 const framebuffer_t *gfx_framebuffer(void) { return core.framebuffer(); }
 gfx_surface_t *gfx_backbuffer(void) { return core.backbuffer(); }
 void gfx_clear(uint32_t color) { core.clear(color); }
@@ -506,6 +657,18 @@ void gfx_blit_alpha(gfx_surface_t *dst, const gfx_surface_t *src, int dst_x, int
     core.blit_alpha(dst, src, dst_x, dst_y, opacity);
 }
 void gfx_present(void) { core.present(); }
+void gfx_present_rect(int x, int y, int width, int height)
+{
+    core.present_region(x, y, width, height);
+}
+void gfx_get_stats(gfx_stats_t *out) { core.fill_stats(out); }
+void gfx_set_target_fps(uint32_t fps) { core.set_target_fps(fps); }
+uint32_t gfx_target_fps(void) { return core.target_fps(); }
+void gfx_update_frame_stats(uint32_t actual_fps, uint32_t dropped_frames,
+                            uint32_t last_frame_ticks)
+{
+    core.update_frame_stats(actual_fps, dropped_frames, last_frame_ticks);
+}
 gfx_surface_t *gfx_surface_create(uint32_t width, uint32_t height)
 {
     return core.create_surface(width, height);

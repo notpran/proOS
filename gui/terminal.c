@@ -101,7 +101,10 @@ void gui_terminal_refresh(void)
         changed = 1;
     }
     if (changed && terminal_window && terminal_window->id != 0)
+    {
         terminal_render(terminal_window);
+        gui_compositor_request_redraw();
+    }
 }
 
 static int terminal_starts_with(const char *text, const char *prefix)

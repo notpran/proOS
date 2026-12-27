@@ -1,12 +1,18 @@
 #include "shell.h"
 
+#include "compositor.h"
 #include "editor.h"
 #include "pit.h"
 #include "terminal.h"
+#include "ui.h"
 #include "input.h"
+#include "../kernel/cli.h"
+#include "../kernel/io.h"
 #include "../kernel/klog.h"
 #include "../kernel/memory.h"
 #include "../kernel/pmd_package.h"
+#include "../kernel/power.h"
+#include "../kernel/shell.h"
 #include "../kernel/vfs.h"
 
 #include <stddef.h>
@@ -102,6 +108,9 @@ static const uint8_t *glyph_for(char value)
     };
     static const uint8_t colon[5] = { 0x00, 0x0C, 0x00, 0x0C, 0x00 };
     static const uint8_t dash[5] = { 0x00, 0x00, 0x1E, 0x00, 0x00 };
+    static const uint8_t dot[5] = { 0x00, 0x00, 0x00, 0x0C, 0x0C };
+    static const uint8_t pipe[5] = { 0x08, 0x08, 0x08, 0x08, 0x08 };
+    static const uint8_t slash[5] = { 0x02, 0x04, 0x08, 0x10, 0x20 };
     static const uint8_t question[5] = { 0x1E, 0x01, 0x06, 0x00, 0x04 };
 
     if (value >= 'a' && value <= 'z')
@@ -114,6 +123,12 @@ static const uint8_t *glyph_for(char value)
         return colon;
     if (value == '-')
         return dash;
+    if (value == '.')
+        return dot;
+    if (value == '|')
+        return pipe;
+    if (value == '/')
+        return slash;
     if (value == '?')
         return question;
     return blank;
@@ -128,13 +143,14 @@ static void draw_text(gfx_surface_t *surface, int x, int y, const char *text, ui
         const uint8_t *glyph = glyph_for(*text++);
         for (int row = 0; row < 5; ++row)
         {
-            for (int col = 0; col < 5; ++col)
+            /* Glyphs are 6-bit wide (bits 5..0). */
+            for (int col = 0; col < 6; ++col)
             {
-                if (glyph[row] & (uint8_t)(1u << (4 - col)))
+                if (glyph[row] & (uint8_t)(1u << (5 - col)))
                     gfx_put_pixel(surface, x + col, y + row, color);
             }
         }
-        x += 7;
+        x += 8;
     }
 }
 
@@ -355,33 +371,120 @@ void gui_shell_render_background(gfx_surface_t *surface)
     }
 }
 
+static void append_str(char *dst, size_t *pos, size_t cap, const char *src)
+{
+    while (src && *src && *pos + 1 < cap)
+        dst[(*pos)++] = *src++;
+    dst[*pos] = '\0';
+}
+
+static void append_u32_simple(char *dst, size_t *pos, size_t cap, uint32_t value)
+{
+    char tmp[12];
+    size_t n = 0;
+    if (value == 0)
+        tmp[n++] = '0';
+    while (value > 0 && n < sizeof(tmp))
+    {
+        tmp[n++] = (char)('0' + (value % 10u));
+        value /= 10u;
+    }
+    while (n > 0 && *pos + 1 < cap)
+        dst[(*pos)++] = tmp[--n];
+    dst[*pos] = '\0';
+}
+
+static void ui_bar_text(gfx_surface_t *surface, int x, int y, const char *text,
+                        uint32_t fg, uint32_t bg)
+{
+    gui_ui_t ui;
+    gui_ui_init(&ui, surface);
+    gui_ui_set_colors(&ui, fg, bg);
+    gui_ui_draw_text(&ui, x, y, text, (int)surface->width - x, 10, 0);
+}
+
+#define SHELL_MENU_ITEM_HEIGHT 22
+#define SHELL_MENU_ITEM_COUNT  4
+#define SHELL_MENU_WIDTH       168
+#define SHELL_MENU_HEIGHT      (SHELL_MENU_ITEM_COUNT * SHELL_MENU_ITEM_HEIGHT + 8)
+
+static int menu_item_at(int cursor_x, int cursor_y)
+{
+    if (!menu_open || cursor_x < 8 || cursor_x >= 8 + SHELL_MENU_WIDTH)
+        return -1;
+    if (cursor_y < GUI_SHELL_MENU_HEIGHT + 4 ||
+        cursor_y >= GUI_SHELL_MENU_HEIGHT + 4 + SHELL_MENU_ITEM_COUNT * SHELL_MENU_ITEM_HEIGHT)
+        return -1;
+    return (cursor_y - (GUI_SHELL_MENU_HEIGHT + 4)) / SHELL_MENU_ITEM_HEIGHT;
+}
+
 void gui_shell_render_overlay(gfx_surface_t *surface)
 {
     int dock_x;
     int dock_y;
     int dock_width;
     uint64_t ticks;
+    gfx_stats_t stats;
+    char status_text[64];
     char clock_text[16];
     if (!surface || !surface->pixels)
         return;
+
+    /* Clean top status bar rendered with the crisp 8x8 bitmap font. */
     gfx_fill_rect(surface, 0, 0, (int)surface->width, GUI_SHELL_MENU_HEIGHT, SHELL_MENU_COLOR);
     gfx_fill_rect(surface, 0, GUI_SHELL_MENU_HEIGHT - 1, (int)surface->width, 1, SHELL_MENU_EDGE);
-    draw_text(surface, 12, 9, "PROOS", SHELL_MENU_TEXT);
-    draw_text(surface, 58, 9, "FILE", SHELL_MENU_MUTED);
-    draw_text(surface, 91, 9, "VIEW", SHELL_MENU_MUTED);
-    draw_text(surface, 124, 9, "HELP", SHELL_MENU_MUTED);
+
+    if (menu_open)
+        gfx_fill_rect(surface, 4, 2, 52, GUI_SHELL_MENU_HEIGHT - 4, SHELL_MENU_PANEL);
+    ui_bar_text(surface, 10, 8, "proOS", SHELL_MENU_TEXT,
+                menu_open ? SHELL_MENU_PANEL : SHELL_MENU_COLOR);
+    gfx_fill_rect(surface, 58, 6, 1, GUI_SHELL_MENU_HEIGHT - 12, SHELL_MENU_EDGE);
+    ui_bar_text(surface, 68, 8, "File  View  Help", SHELL_MENU_MUTED, SHELL_MENU_COLOR);
+
     ticks = get_ticks();
-    clock_text[0] = 'U';
-    clock_text[1] = 'P';
+    uint32_t pit_hz = pit_get_frequency();
+    uint32_t seconds = pit_hz ? ((uint32_t)ticks / pit_hz) : (uint32_t)ticks;
+    uint32_t mins = (seconds / 60u) % 100u;
+    uint32_t secs = seconds % 60u;
+
+    clock_text[0] = (char)('0' + (mins / 10u));
+    clock_text[1] = (char)('0' + (mins % 10u));
     clock_text[2] = ':';
-    clock_text[3] = ' ';
-    clock_text[4] = (char)('0' + (ticks / 1000u) % 10u);
-    clock_text[5] = (char)('0' + (ticks / 100u) % 10u);
-    clock_text[6] = (char)('0' + (ticks / 10u) % 10u);
-    clock_text[7] = (char)('0' + ticks % 10u);
-    clock_text[8] = '\0';
-    draw_text(surface, (int)surface->width - 72, 9, "SYS", SHELL_MENU_MUTED);
-    draw_text(surface, (int)surface->width - 38, 9, clock_text, SHELL_MENU_TEXT);
+    clock_text[3] = (char)('0' + (secs / 10u));
+    clock_text[4] = (char)('0' + (secs % 10u));
+    clock_text[5] = '\0';
+
+    gfx_get_stats(&stats);
+    uint32_t ram_mb_used = (uint32_t)(memory_used_bytes() / (1024u * 1024u));
+    uint32_t ram_mb_total = (uint32_t)(memory_total_bytes() / (1024u * 1024u));
+    size_t sp = 0;
+    status_text[0] = '\0';
+    append_str(status_text, &sp, sizeof(status_text),
+               gfx_backend_kind() == GFX_BACKEND_VIRTIO_GPU ? "VirtIO" : "VBE");
+    if (stats.double_buffered)
+        append_str(status_text, &sp, sizeof(status_text), " 2B");
+    append_str(status_text, &sp, sizeof(status_text), " | ");
+    append_u32_simple(status_text, &sp, sizeof(status_text),
+                      stats.actual_fps ? stats.actual_fps : stats.target_fps);
+    append_str(status_text, &sp, sizeof(status_text), " FPS | RAM ");
+    append_u32_simple(status_text, &sp, sizeof(status_text), ram_mb_used);
+    append_str(status_text, &sp, sizeof(status_text), "/");
+    append_u32_simple(status_text, &sp, sizeof(status_text), ram_mb_total);
+    append_str(status_text, &sp, sizeof(status_text), "M");
+
+    int right_edge = (int)surface->width - 10;
+    int clock_w = 5 * 8;
+    int clock_x = right_edge - clock_w;
+    int pill_x = clock_x - 10;
+    int status_w = (int)sp * 8;
+    int status_x = pill_x - 10 - status_w;
+
+    if (status_x > 210)
+    {
+        ui_bar_text(surface, status_x, 8, status_text, SHELL_MENU_MUTED, SHELL_MENU_COLOR);
+        gfx_fill_rect(surface, pill_x, 6, 1, GUI_SHELL_MENU_HEIGHT - 12, SHELL_MENU_EDGE);
+    }
+    ui_bar_text(surface, clock_x, 8, clock_text, SHELL_MENU_TEXT, SHELL_MENU_COLOR);
 
     if (!dock_scanned || ticks - dock_last_scan >= SHELL_DOCK_RESCAN_TICKS)
     {
@@ -423,20 +526,36 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
             while (name[name_len])
                 ++name_len;
             label_x = dock_x - 8 +
-                      (dock_width + 16 - (int)name_len * 7) / 2;
+                      (dock_width + 16 - (int)name_len * 8) / 2;
             if (label_x < 8)
                 label_x = 8;
-            draw_text(surface, label_x, dock_y - 12, name, SHELL_MENU_TEXT);
+            ui_bar_text(surface, label_x, dock_y - 14, name, SHELL_MENU_TEXT, SHELL_WALLPAPER_BOTTOM);
         }
     }
 
     if (menu_open)
     {
-        gfx_fill_rect(surface, 8, GUI_SHELL_MENU_HEIGHT, 176, 76, SHELL_MENU_PANEL);
-        gfx_draw_rect(surface, 8, GUI_SHELL_MENU_HEIGHT, 176, 76, SHELL_MENU_EDGE);
-        draw_text(surface, 20, GUI_SHELL_MENU_HEIGHT + 12, "ABOUT", SHELL_MENU_TEXT);
-        draw_text(surface, 20, GUI_SHELL_MENU_HEIGHT + 32, "LOGOUT", SHELL_MENU_MUTED);
-        draw_text(surface, 20, GUI_SHELL_MENU_HEIGHT + 52, "SHUTDOWN", SHELL_MENU_MUTED);
+        static const char *const items[SHELL_MENU_ITEM_COUNT] = {
+            "About proOS",
+            "Log Out (CLI)",
+            "Reboot",
+            "Shut Down"
+        };
+        gfx_fill_rect(surface, 8, GUI_SHELL_MENU_HEIGHT, SHELL_MENU_WIDTH,
+                      SHELL_MENU_HEIGHT, SHELL_MENU_PANEL);
+        gfx_draw_rect(surface, 8, GUI_SHELL_MENU_HEIGHT, SHELL_MENU_WIDTH,
+                      SHELL_MENU_HEIGHT, SHELL_MENU_EDGE);
+        for (int i = 0; i < SHELL_MENU_ITEM_COUNT; ++i)
+        {
+            int iy = GUI_SHELL_MENU_HEIGHT + 4 + i * SHELL_MENU_ITEM_HEIGHT;
+            int active = (menu_hover == i);
+            uint32_t row_bg = active ? 0x00304763u : SHELL_MENU_PANEL;
+            uint32_t row_fg = (i == 3) ? 0x00F87171u : SHELL_MENU_TEXT;
+            if (active)
+                gfx_fill_rect(surface, 10, iy, SHELL_MENU_WIDTH - 4,
+                              SHELL_MENU_ITEM_HEIGHT, row_bg);
+            ui_bar_text(surface, 18, iy + 7, items[i], row_fg, row_bg);
+        }
     }
 }
 
@@ -461,9 +580,12 @@ int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
     dock_item = dock_hit_item(cursor_x, cursor_y, dock_x, dock_y, dock_count);
     if (event->type == GUI_EVENT_MOUSE_MOVE)
     {
+        int prev_dock = dock_hover;
+        int prev_menu = menu_hover;
         dock_hover = dock_item;
-        menu_hover = menu_open && cursor_x >= 8 && cursor_x < 184 &&
-                     cursor_y >= GUI_SHELL_MENU_HEIGHT && cursor_y < GUI_SHELL_MENU_HEIGHT + 76;
+        menu_hover = menu_item_at(cursor_x, cursor_y);
+        if (dock_hover != prev_dock || menu_hover != prev_menu)
+            gui_compositor_request_redraw();
         return 0;
     }
     if (event->type != GUI_EVENT_MOUSE_BUTTON_DOWN ||
@@ -471,17 +593,40 @@ int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
         return 0;
     if (menu_open)
     {
-        if (!menu_hover)
-        {
-            menu_open = 0;
-            return 0;
-        }
+        int choice = menu_item_at(cursor_x, cursor_y);
         menu_open = 0;
-        return 1;
+        menu_hover = -1;
+        gui_compositor_request_redraw();
+        if (choice == 0)
+        {
+            if (gui_terminal_open() == 0)
+                (void)shell_execute_line("about");
+            return 1;
+        }
+        if (choice == 1)
+        {
+            cli_request_recovery();
+            return 1;
+        }
+        if (choice == 2)
+        {
+            klog_info("gui: reboot requested from menu");
+            outb(0x64, 0xFE);
+            return 1;
+        }
+        if (choice == 3)
+        {
+            klog_info("gui: shutdown requested from menu");
+            power_shutdown();
+            return 1;
+        }
+        return choice >= 0 ? 1 : 0;
     }
-    if (cursor_y < GUI_SHELL_MENU_HEIGHT && cursor_x < 52)
+    if (cursor_y < GUI_SHELL_MENU_HEIGHT && cursor_x < 58)
     {
         menu_open = 1;
+        menu_hover = -1;
+        gui_compositor_request_redraw();
         return 1;
     }
     if (dock_item >= 0)

@@ -61,8 +61,11 @@ else
     HOST_CC := clang
 endif
 
-CFLAGS := --target=$(TARGET) $(if $(CROSS_PREFIX),-B$(CROSS_PREFIX)) -ffreestanding -fno-stack-protector -fno-builtin -mno-sse -mno-sse2 -msoft-float -Wall -Iinclude -Wextra -std=gnu99 -m32 -I kernel -I gui
-CXXFLAGS := --target=$(TARGET) $(if $(CROSS_PREFIX),-B$(CROSS_PREFIX)) -ffreestanding -fno-stack-protector -fno-builtin -fno-exceptions -fno-rtti -fno-threadsafe-statics -mno-sse -mno-sse2 -msoft-float -Wall -Iinclude -Wextra -std=gnu++17 -m32 -I kernel -I gui
+DEBUG ?= 0
+DEBUG_FLAGS := $(if $(filter 1,$(DEBUG)),-g -fno-omit-frame-pointer,)
+
+CFLAGS := --target=$(TARGET) $(if $(CROSS_PREFIX),-B$(CROSS_PREFIX)) $(DEBUG_FLAGS) -ffreestanding -fno-stack-protector -fno-builtin -mno-sse -mno-sse2 -msoft-float -Wall -Iinclude -Wextra -std=gnu99 -m32 -I kernel -I gui
+CXXFLAGS := --target=$(TARGET) $(if $(CROSS_PREFIX),-B$(CROSS_PREFIX)) $(DEBUG_FLAGS) -ffreestanding -fno-stack-protector -fno-builtin -fno-exceptions -fno-rtti -fno-threadsafe-statics -mno-sse -mno-sse2 -msoft-float -Wall -Iinclude -Wextra -std=gnu++17 -m32 -I kernel -I gui
 ASM_CPP_FLAGS := --target=$(TARGET) -m32 -x assembler-with-cpp -Iinclude -I kernel -I gui
 ASFLAGS := --32
 MODULE_CFLAGS := $(CFLAGS) -DMODULE_BUILD
@@ -191,7 +194,7 @@ $(EMBEDDED_FONT_OBJ): $(EMBEDDED_FONT) | $(BUILD_DIR)
 	$(OBJCOPY) -I binary -O elf32-i386 -B i386 --rename-section .data=.rodata,alloc,load,readonly,data,contents $< $@
 endif
 
-.PHONY: all clean run-qemu iso FORCE
+.PHONY: all clean run-qemu run-qemu-virtio run-qemu-virtio-serial run-debug run-debug-virtio run-gdb gdb qemu-test iso FORCE
  
 all: $(DISK_IMG)
 
@@ -278,7 +281,21 @@ $(BUILD_DIR)/terminal.pmd: apps/terminal.c apps/runtime.c apps/start.S apps/link
 	$(CC) $(CFLAGS) -Iapps -c apps/terminal.c -o $(BUILD_DIR)/apps_terminal.o
 	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_terminal.o -o $@
 
-$(FAT16_IMG): $(FAT16_IMG_TOOL) $(DISK_MODULE_MODS) $(BUILD_DIR)/hello.pmd $(BUILD_DIR)/editor.pmd $(BUILD_DIR)/terminal.pmd | $(BUILD_DIR)
+# Native PMD Yazi-style file manager (apps/files.c), installed as FILES.PMD.
+$(BUILD_DIR)/files.pmd: apps/files.c apps/runtime.c apps/start.S apps/linker.ld apps/sdk/proos.h | $(BUILD_DIR)
+	$(CC) $(ASM_CPP_FLAGS) -c apps/start.S -o $(BUILD_DIR)/apps_start.o
+	$(CC) $(CFLAGS) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
+	$(CC) $(CFLAGS) -Iapps -c apps/files.c -o $(BUILD_DIR)/apps_files.o
+	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_files.o -o $@
+
+# Native PMD TUI browser (apps/browser.c), installed as BROWSER.PMD.
+$(BUILD_DIR)/browser.pmd: apps/browser.c apps/runtime.c apps/start.S apps/linker.ld apps/sdk/proos.h | $(BUILD_DIR)
+	$(CC) $(ASM_CPP_FLAGS) -c apps/start.S -o $(BUILD_DIR)/apps_start.o
+	$(CC) $(CFLAGS) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
+	$(CC) $(CFLAGS) -Iapps -c apps/browser.c -o $(BUILD_DIR)/apps_browser.o
+	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_browser.o -o $@
+
+$(FAT16_IMG): $(FAT16_IMG_TOOL) $(DISK_MODULE_MODS) $(BUILD_DIR)/hello.pmd $(BUILD_DIR)/editor.pmd $(BUILD_DIR)/terminal.pmd $(BUILD_DIR)/files.pmd $(BUILD_DIR)/browser.pmd | $(BUILD_DIR)
 	$< $@
 
 $(DISK_IMG): $(STAGE1) $(STAGE2) $(KERNEL_BIN) $(FAT16_IMG) | $(BUILD_DIR)
@@ -301,8 +318,23 @@ run-qemu: $(DISK_IMG)
 run-qemu-virtio: $(DISK_IMG)
 	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -drive format=raw,file=$(DISK_IMG)
 
+run-qemu-virtio-serial: $(DISK_IMG)
+	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -serial stdio -drive format=raw,file=$(DISK_IMG)
+
 run-debug: $(DISK_IMG)
 	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
+
+run-debug-virtio: $(DISK_IMG)
+	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -serial stdio -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d guest_errors,cpu_reset -D qemu.log
+
+run-gdb: $(DISK_IMG)
+	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -serial stdio -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -s -S
+
+gdb: $(KERNEL_ELF)
+	gdb -x tools/gdb_kernel.gdb
+
+qemu-test: $(DISK_IMG)
+	python3 tools/qemu_test.py $(DISK_IMG)
 
 clean:
 	rm -rf $(BUILD_DIR)

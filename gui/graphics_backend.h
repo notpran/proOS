@@ -39,6 +39,9 @@ typedef struct gfx_backend_ops
     /* Present the backbuffer contents to the display. */
     int (*present)(struct gfx_backend *backend, const gfx_surface_t *surface);
     void (*destroy)(struct gfx_backend *backend);
+    /* Present only a rectangle (damage region). May be NULL. */
+    int (*present_region)(struct gfx_backend *backend, const gfx_surface_t *surface,
+                          int x, int y, int width, int height);
 } gfx_backend_ops_t;
 
 struct gfx_backend
@@ -47,6 +50,7 @@ struct gfx_backend
     void *state;
     uint32_t width;
     uint32_t height;
+    uint32_t capabilities; /* GFX_BACKEND_CAP_* bits, set by init() */
 };
 
 /* Backend constructors (defined by each backend's translation unit). */
@@ -57,6 +61,8 @@ struct gfx_backend *gfx_backend_create_virtio_gpu(void);
 int gfx_backend_init(struct gfx_backend *backend);
 int gfx_backend_attach_backbuffer(struct gfx_backend *backend, gfx_surface_t *surface);
 int gfx_backend_present(struct gfx_backend *backend, const gfx_surface_t *surface);
+int gfx_backend_present_region(struct gfx_backend *backend, const gfx_surface_t *surface,
+                               int x, int y, int width, int height);
 void gfx_backend_destroy(struct gfx_backend *backend);
 
 #ifdef __cplusplus

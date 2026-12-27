@@ -190,6 +190,14 @@ void gui_window_set_title(gui_window_t *window, const char *title)
     gui_compositor_request_redraw();
 }
 
+void gui_window_set_opacity(gui_window_t *window, uint8_t opacity)
+{
+    if (!window || window->id == 0)
+        return;
+    window->opacity = opacity;
+    gui_compositor_request_redraw();
+}
+
 void gui_window_focus(gui_window_t *window)
 {
     if (!window || window->id == 0 || !window->visible || window->minimized)
