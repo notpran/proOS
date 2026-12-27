@@ -227,12 +227,41 @@ static int32_t sys_pmd_tty_clear_handler(struct syscall_envelope *msg)
     return 0;
 }
 
+static int pmd_read_path_valid(const char *path)
+{
+    if (!path || path[0] != '/')
+        return 0;
+    const char *segment = path;
+    for (const char *cursor = path; ; ++cursor)
+    {
+        if (*cursor == '/' || *cursor == '\0')
+        {
+            size_t len = (size_t)(cursor - segment);
+            if ((len == 1u && segment[0] == '.') ||
+                (len == 2u && segment[0] == '.' && segment[1] == '.'))
+                return 0;
+            if (*cursor == '\0')
+                return 1;
+            segment = cursor + 1;
+        }
+    }
+}
+
+static int pmd_copy_read_path(char path[VFS_MAX_PATH], uint32_t user_address)
+{
+    if (copy_user_string(path, VFS_MAX_PATH,
+                         (const char *)(uintptr_t)user_address) < 0 ||
+        !pmd_read_path_valid(path))
+        return -1;
+    return 0;
+}
+
 static int32_t sys_pmd_file_read_handler(struct syscall_envelope *msg)
 {
     char path[VFS_MAX_PATH];
     if (msg->argc < 3 || msg->args[2] == 0 ||
         msg->args[2] >= VFS_INLINE_CAP ||
-        pmd_copy_path(path, msg->args[0]) < 0)
+        pmd_copy_read_path(path, msg->args[0]) < 0)
         return -1;
     void *user_buffer = (void *)(uintptr_t)msg->args[1];
     size_t capacity = (size_t)msg->args[2];
@@ -277,6 +306,44 @@ static int32_t sys_pmd_file_write_handler(struct syscall_envelope *msg)
     int result = vfs_write_file(path, scratch, length);
     kfree(scratch);
     return result < 0 ? -1 : (int32_t)length;
+}
+
+static int32_t sys_pmd_file_list_handler(struct syscall_envelope *msg)
+{
+    char path[VFS_MAX_PATH];
+    if (msg->argc < 3 || msg->args[2] == 0 ||
+        msg->args[2] >= VFS_INLINE_CAP ||
+        pmd_copy_read_path(path, msg->args[0]) < 0)
+        return -1;
+    void *user_buffer = (void *)(uintptr_t)msg->args[1];
+    size_t capacity = (size_t)msg->args[2];
+    if (!syscall_validate_user_buffer_write(user_buffer, capacity))
+        return -1;
+
+    char *scratch = (char *)kalloc(capacity);
+    if (!scratch)
+        return -1;
+    int length = vfs_list(path, scratch, capacity);
+    if (length < 0)
+    {
+        kfree(scratch);
+        return -1;
+    }
+    size_t copy_len = (size_t)length;
+    if (copy_len >= capacity)
+        copy_len = capacity - 1u;
+    copy_to_user((char *)user_buffer, scratch, copy_len);
+    copy_to_user((char *)user_buffer + copy_len, "\0", 1);
+    kfree(scratch);
+    return (int32_t)copy_len;
+}
+
+static int32_t sys_pmd_file_mkdir_handler(struct syscall_envelope *msg)
+{
+    char path[VFS_MAX_PATH];
+    if (msg->argc < 1 || pmd_copy_path(path, msg->args[0]) < 0)
+        return -1;
+    return vfs_mkdir(path) < 0 ? -1 : 0;
 }
 
 static void pmd_terminal_sink(char value)
@@ -796,6 +863,8 @@ void syscall_init(void)
     syscall_register_handler(SYS_PMD_PACKAGE_LIST, sys_pmd_package_list_handler, "pmd_package_list");
     syscall_register_handler(SYS_PMD_PACKAGE_INSTALL, sys_pmd_package_install_handler, "pmd_package_install");
     syscall_register_handler(SYS_PMD_PACKAGE_UPDATE, sys_pmd_package_update_handler, "pmd_package_update");
+    syscall_register_handler(SYS_PMD_FILE_LIST, sys_pmd_file_list_handler, "pmd_file_list");
+    syscall_register_handler(SYS_PMD_FILE_MKDIR, sys_pmd_file_mkdir_handler, "pmd_file_mkdir");
 }
 
 void syscall_handler(struct regs *frame)

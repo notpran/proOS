@@ -1,0 +1,544 @@
+/* BROWSER.PMD - Lightweight TUI document/web browser for proOS (Ring 3).
+ *
+ * Supports:
+ *   - Built-in pages: about:proos, about:help, about:sys
+ *   - Local files & HTML: file:///Volumes/Disk0/README.TXT, file:///Users/...
+ *   - Simple HTML renderer (strips tags, extracts <title>, <h1>-<h3>,
+ *     <li>, <p>, <br>, and numbered <a href="..."> links [1]..[9])
+ *   - History stack (Back 'b', Forward 'f'), Reload 'r', URL bar 'g'
+ *   - Honest offline status for http:// and https:// (no Ring 3 TCP/TLS yet)
+ */
+#include "sdk/proos.h"
+
+#define BR_URL_CAP 128u
+#define BR_RAW_CAP 4096u
+#define BR_TEXT_CAP 4096u
+#define BR_MAX_LINKS 9u
+#define BR_HIST_MAX 12u
+#define BR_VIEW_ROWS 16u
+
+static char cur_url[BR_URL_CAP];
+static char url_input[BR_URL_CAP];
+static uint32_t url_input_len;
+static int editing_url;
+
+static char page_title[48];
+static char raw_buf[BR_RAW_CAP];
+static char text_buf[BR_TEXT_CAP];
+static char frame_buf[4096];
+static char links[BR_MAX_LINKS][BR_URL_CAP];
+static uint32_t link_count;
+
+static char history[BR_HIST_MAX][BR_URL_CAP];
+static uint32_t hist_count;
+static uint32_t hist_index;
+static uint32_t scroll_row;
+static const char *status_msg = "OK";
+
+static uint32_t s_len(const char *s)
+{
+    uint32_t n = 0;
+    while (s[n])
+        ++n;
+    return n;
+}
+
+static void s_copy(char *dst, uint32_t cap, const char *src)
+{
+    uint32_t i = 0;
+    if (!cap)
+        return;
+    while (src[i] && i + 1u < cap)
+    {
+        dst[i] = src[i];
+        ++i;
+    }
+    dst[i] = '\0';
+}
+
+static int s_eq(const char *a, const char *b)
+{
+    uint32_t i = 0;
+    while (a[i] && b[i] && a[i] == b[i])
+        ++i;
+    return a[i] == '\0' && b[i] == '\0';
+}
+
+static int s_starts(const char *s, const char *p)
+{
+    uint32_t i = 0;
+    while (p[i])
+    {
+        if (s[i] != p[i])
+            return 0;
+        ++i;
+    }
+    return 1;
+}
+
+static char to_lower(char c)
+{
+    if (c >= 'A' && c <= 'Z')
+        return (char)(c + ('a' - 'A'));
+    return c;
+}
+
+static int tag_matches(const char *tag, const char *name)
+{
+    uint32_t i = 0;
+    while (name[i])
+    {
+        if (to_lower(tag[i]) != name[i])
+            return 0;
+        ++i;
+    }
+    return tag[i] == '\0' || tag[i] == ' ' || tag[i] == '\t' || tag[i] == '>';
+}
+
+static void append_text(char *dst, uint32_t *pos, uint32_t cap, const char *src)
+{
+    while (*src && *pos + 1u < cap)
+        dst[(*pos)++] = *src++;
+    dst[*pos] = '\0';
+}
+
+static void append_ch(char *dst, uint32_t *pos, uint32_t cap, char ch)
+{
+    if (*pos + 1u < cap)
+    {
+        dst[(*pos)++] = ch;
+        dst[*pos] = '\0';
+    }
+}
+
+static char decode_entity(const char *s, uint32_t *consumed)
+{
+    static const struct { const char *name; char ch; } map[] = {
+        { "amp;",  '&'  },
+        { "lt;",   '<'  },
+        { "gt;",   '>'  },
+        { "quot;", '"'  },
+        { "apos;", '\'' },
+        { "nbsp;", ' '  },
+    };
+    for (uint32_t k = 0; k < sizeof(map) / sizeof(map[0]); ++k)
+    {
+        if (s_starts(s, map[k].name))
+        {
+            *consumed = s_len(map[k].name);
+            return map[k].ch;
+        }
+    }
+    *consumed = 0;
+    return '&';
+}
+
+static void render_html_to_text(const char *html)
+{
+    uint32_t i = 0;
+    uint32_t out = 0;
+    int in_title = 0;
+    uint32_t tpos = 0;
+    int last_space = 1;
+    uint32_t col = 0;
+
+    text_buf[0] = '\0';
+    page_title[0] = '\0';
+    link_count = 0;
+
+    while (html[i] && out + 8u < sizeof(text_buf))
+    {
+        if (html[i] == '<')
+        {
+            ++i;
+            char tag[128];
+            uint32_t tn = 0;
+            while (html[i] && html[i] != '>')
+            {
+                if (tn + 1u < sizeof(tag))
+                    tag[tn++] = html[i];
+                ++i;
+            }
+            if (html[i] == '>')
+                ++i;
+            tag[tn] = '\0';
+
+            if (tag_matches(tag, "title"))
+                in_title = 1;
+            else if (tag_matches(tag, "/title"))
+                in_title = 0;
+            else if (tag_matches(tag, "hr"))
+            {
+                if (out > 0 && text_buf[out - 1u] != '\n')
+                    append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                for (uint32_t r = 0; r < 40u; ++r)
+                    append_ch(text_buf, &out, sizeof(text_buf), '-');
+                append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                col = 0;
+                last_space = 1;
+            }
+            else if (tag_matches(tag, "br") || tag_matches(tag, "/p") ||
+                     tag_matches(tag, "/h1") || tag_matches(tag, "/h2") ||
+                     tag_matches(tag, "/h3") || tag_matches(tag, "/li"))
+            {
+                if (tag_matches(tag, "/h1") || tag_matches(tag, "/h2"))
+                    append_text(text_buf, &out, sizeof(text_buf), " ===");
+                append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                col = 0;
+                last_space = 1;
+            }
+            else if (tag_matches(tag, "h1") || tag_matches(tag, "h2"))
+            {
+                if (out > 0 && text_buf[out - 1u] != '\n')
+                    append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                append_text(text_buf, &out, sizeof(text_buf), "=== ");
+                col = 4u;
+                last_space = 1;
+            }
+            else if (tag_matches(tag, "h3"))
+            {
+                if (out > 0 && text_buf[out - 1u] != '\n')
+                    append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                append_text(text_buf, &out, sizeof(text_buf), "## ");
+                col = 3u;
+                last_space = 1;
+            }
+            else if (tag_matches(tag, "li"))
+            {
+                append_text(text_buf, &out, sizeof(text_buf), " * ");
+                col = 3u;
+                last_space = 1;
+            }
+            else if (tag_matches(tag, "a") && link_count < BR_MAX_LINKS)
+            {
+                const char *h = tag;
+                while (*h)
+                {
+                    if (to_lower(h[0]) == 'h' && to_lower(h[1]) == 'r' &&
+                        to_lower(h[2]) == 'e' && to_lower(h[3]) == 'f' && h[4] == '=')
+                    {
+                        h += 5;
+                        char quote = (*h == '"' || *h == '\'') ? *h++ : 0;
+                        uint32_t lp = 0;
+                        while (*h && (quote ? *h != quote : *h != ' ') &&
+                               lp + 1u < BR_URL_CAP)
+                            links[link_count][lp++] = *h++;
+                        links[link_count][lp] = '\0';
+                        append_ch(text_buf, &out, sizeof(text_buf), '[');
+                        append_ch(text_buf, &out, sizeof(text_buf), (char)('1' + link_count));
+                        append_ch(text_buf, &out, sizeof(text_buf), ']');
+                        col += 3u;
+                        ++link_count;
+                        break;
+                    }
+                    ++h;
+                }
+            }
+            continue;
+        }
+
+        char c = html[i++];
+        if (c == '&')
+        {
+            uint32_t consumed = 0;
+            c = decode_entity(html + i, &consumed);
+            i += consumed;
+        }
+        if (in_title)
+        {
+            if (tpos + 1u < sizeof(page_title) && c >= 0x20 && c <= 0x7E)
+            {
+                page_title[tpos++] = c;
+                page_title[tpos] = '\0';
+            }
+            continue;
+        }
+        if (c == '\r')
+            continue;
+        if (c == '\n' || c == ' ' || c == '\t')
+        {
+            if (!last_space)
+            {
+                if (col >= 58u)
+                {
+                    append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                    col = 0;
+                }
+                else
+                {
+                    append_ch(text_buf, &out, sizeof(text_buf), ' ');
+                    ++col;
+                }
+                last_space = 1;
+            }
+            continue;
+        }
+        if (c >= 0x20 && c <= 0x7E)
+        {
+            if (col >= 60u)
+            {
+                append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                col = 0;
+            }
+            append_ch(text_buf, &out, sizeof(text_buf), c);
+            ++col;
+            last_space = 0;
+        }
+    }
+
+    /* Classic Lynx-style References table at the bottom of the document. */
+    if (link_count > 0 && out + 32u < sizeof(text_buf))
+    {
+        append_text(text_buf, &out, sizeof(text_buf), "\nReferences:\n");
+        for (uint32_t k = 0; k < link_count && out + 16u < sizeof(text_buf); ++k)
+        {
+            append_text(text_buf, &out, sizeof(text_buf), " [");
+            append_ch(text_buf, &out, sizeof(text_buf), (char)('1' + k));
+            append_text(text_buf, &out, sizeof(text_buf), "] ");
+            append_text(text_buf, &out, sizeof(text_buf), links[k]);
+            append_ch(text_buf, &out, sizeof(text_buf), '\n');
+        }
+    }
+}
+
+static void load_url(const char *url, int push_hist)
+{
+    s_copy(cur_url, sizeof(cur_url), url);
+    scroll_row = 0;
+    link_count = 0;
+    status_msg = "OK";
+
+    if (push_hist)
+    {
+        if (hist_count > hist_index + 1u)
+            hist_count = hist_index + 1u;
+        if (hist_count < BR_HIST_MAX)
+        {
+            s_copy(history[hist_count], BR_URL_CAP, url);
+            hist_index = hist_count++;
+        }
+        else
+        {
+            for (uint32_t i = 1u; i < BR_HIST_MAX; ++i)
+                s_copy(history[i - 1u], BR_URL_CAP, history[i]);
+            s_copy(history[BR_HIST_MAX - 1u], BR_URL_CAP, url);
+            hist_index = BR_HIST_MAX - 1u;
+        }
+    }
+
+    if (s_eq(url, "about:proos") || s_eq(url, ""))
+    {
+        s_copy(cur_url, sizeof(cur_url), "about:proos");
+        render_html_to_text(
+            "<title>proOS Browser</title>"
+            "<h1>Welcome to proOS Browser</h1>"
+            "<p>Lightweight Ring 3 PMD document and HTML browser.</p><br>"
+            "<h2>Bookmarks</h2>"
+            "<li><a href=\"about:sys\">System &amp; Graphics Info</a></li>"
+            "<li><a href=\"about:help\">Keyboard Shortcuts &amp; Help</a></li>"
+            "<li><a href=\"file:///Volumes/Disk0/README.TXT\">Disk0 README.TXT</a></li>"
+            "<br><p>Press 1-3 to follow a link, or g to open a URL.</p>");
+        return;
+    }
+
+    if (s_eq(url, "about:help"))
+    {
+        render_html_to_text(
+            "<title>Browser Help</title>"
+            "<h1>Controls</h1>"
+            "<li>g - edit URL / open file:// or about: page</li>"
+            "<li>1-9 - follow numbered link on page</li>"
+            "<li>b / f - back / forward in history</li>"
+            "<li>j / k or Up/Down - scroll page</li>"
+            "<li>r - reload current URL</li>"
+            "<li>q / Esc - quit browser</li><br>"
+            "<p><a href=\"about:proos\">Back to Home</a></p>");
+        return;
+    }
+
+    if (s_eq(url, "about:sys"))
+    {
+        render_html_to_text(
+            "<title>System Info</title>"
+            "<h1>proOS Runtime</h1>"
+            "<li>Arch: i686-elf protected mode (Ring 0 / Ring 3)</li>"
+            "<li>Graphics: Virtio-GPU 2D double-buffered + VBE fallback</li>"
+            "<li>Apps: PMD bundles (hello, editor, terminal, files, browser)</li>"
+            "<li>Run 'about' in shell for live CPU, RAM, Disk, FPS stats.</li><br>"
+            "<p><a href=\"about:proos\">Back to Home</a></p>");
+        return;
+    }
+
+    if (s_starts(url, "file://"))
+    {
+        const char *path = url + 7;
+        int32_t rc = pmd_file_read(path, raw_buf, sizeof(raw_buf) - 1u);
+        if (rc < 0)
+        {
+            s_copy(page_title, sizeof(page_title), "Not Found");
+            s_copy(text_buf, sizeof(text_buf),
+                   "Could not open local file.\nCheck the path and try again.\n");
+            status_msg = "File not found";
+            return;
+        }
+        raw_buf[rc] = '\0';
+        /* Check if it looks like HTML; otherwise show raw plain text. */
+        int looks_html = 0;
+        for (int32_t i = 0; i < rc; ++i)
+        {
+            if (raw_buf[i] == '<')
+            {
+                looks_html = 1;
+                break;
+            }
+        }
+        if (looks_html)
+            render_html_to_text(raw_buf);
+        else
+        {
+            s_copy(page_title, sizeof(page_title), path);
+            s_copy(text_buf, sizeof(text_buf), raw_buf);
+        }
+        status_msg = "Loaded file";
+        return;
+    }
+
+    if (s_starts(url, "http://") || s_starts(url, "https://"))
+    {
+        s_copy(page_title, sizeof(page_title), "Offline");
+        s_copy(text_buf, sizeof(text_buf),
+               "Remote HTTP/HTTPS requires a Ring 3 TCP/TLS stack.\n"
+               "The kernel currently provides raw Ethernet sockets only.\n\n"
+               "Use file:///path for local HTML/text docs, or about:proos.\n");
+        status_msg = "No TCP/HTTP stack";
+        return;
+    }
+
+    s_copy(page_title, sizeof(page_title), "Unknown URL");
+    s_copy(text_buf, sizeof(text_buf),
+           "Unsupported URL scheme.\nTry: about:proos, about:help, about:sys,\n"
+           "or file:///Volumes/Disk0/README.TXT\n");
+    status_msg = "Bad URL";
+}
+
+static void render_page(void)
+{
+    uint32_t pos = 0;
+    frame_buf[0] = '\0';
+
+    append_text(frame_buf, &pos, sizeof(frame_buf), "BROWSER ");
+    if (editing_url)
+    {
+        append_text(frame_buf, &pos, sizeof(frame_buf), "[");
+        append_text(frame_buf, &pos, sizeof(frame_buf), url_input);
+        append_text(frame_buf, &pos, sizeof(frame_buf), "_]\n");
+    }
+    else
+    {
+        append_text(frame_buf, &pos, sizeof(frame_buf), "[");
+        append_text(frame_buf, &pos, sizeof(frame_buf), cur_url);
+        append_text(frame_buf, &pos, sizeof(frame_buf), "]\n");
+    }
+
+    for (uint32_t i = 0; i < 62u; ++i)
+        append_ch(frame_buf, &pos, sizeof(frame_buf), '-');
+    append_ch(frame_buf, &pos, sizeof(frame_buf), '\n');
+
+    /* Slice text_buf starting at scroll_row. */
+    uint32_t i = 0;
+    uint32_t row = 0;
+    while (text_buf[i] && row < scroll_row)
+    {
+        if (text_buf[i] == '\n')
+            ++row;
+        ++i;
+    }
+    for (uint32_t r = 0; r < BR_VIEW_ROWS; ++r)
+    {
+        uint32_t col = 0;
+        while (text_buf[i] && text_buf[i] != '\n' && col < 62u)
+        {
+            append_ch(frame_buf, &pos, sizeof(frame_buf), text_buf[i++]);
+            ++col;
+        }
+        if (text_buf[i] == '\n')
+            ++i;
+        append_ch(frame_buf, &pos, sizeof(frame_buf), '\n');
+    }
+
+    for (uint32_t k = 0; k < 62u; ++k)
+        append_ch(frame_buf, &pos, sizeof(frame_buf), '-');
+    append_ch(frame_buf, &pos, sizeof(frame_buf), '\n');
+    append_text(frame_buf, &pos, sizeof(frame_buf), status_msg);
+    append_text(frame_buf, &pos, sizeof(frame_buf), " | g:url 1-9:link b/f:hist r:rel q:exit\n");
+
+    pmd_tty_clear();
+    (void)pmd_write(frame_buf, pos);
+}
+
+int main(void)
+{
+    struct pmd_key_event ev;
+    load_url("about:proos", 1);
+    render_page();
+
+    for (;;)
+    {
+        if (pmd_tty_read_wait(&ev) < 0)
+            pmd_exit(1);
+        char ch = (char)ev.ch;
+        uint32_t code = ev.code;
+
+        if (editing_url)
+        {
+            if (code == PMD_KEY_ESCAPE)
+            {
+                editing_url = 0;
+            }
+            else if (ch == '\r' || ch == '\n')
+            {
+                url_input[url_input_len] = '\0';
+                editing_url = 0;
+                if (url_input_len > 0)
+                    load_url(url_input, 1);
+            }
+            else if ((ch == '\b' || ch == 0x7F) && url_input_len > 0)
+            {
+                url_input[--url_input_len] = '\0';
+            }
+            else if (ch >= 0x20 && ch <= 0x7E && url_input_len + 1u < BR_URL_CAP)
+            {
+                url_input[url_input_len++] = ch;
+                url_input[url_input_len] = '\0';
+            }
+            render_page();
+            continue;
+        }
+
+        if (ch == 'q' || code == PMD_KEY_ESCAPE)
+            pmd_exit(0);
+        else if (ch == 'g')
+        {
+            editing_url = 1;
+            s_copy(url_input, sizeof(url_input), cur_url);
+            url_input_len = s_len(url_input);
+        }
+        else if (ch == 'r')
+            load_url(cur_url, 0);
+        else if (ch == 'b' && hist_index > 0)
+            load_url(history[--hist_index], 0);
+        else if (ch == 'f' && hist_index + 1u < hist_count)
+            load_url(history[++hist_index], 0);
+        else if (ch == 'j' || code == PMD_KEY_ARROW_DOWN)
+            ++scroll_row;
+        else if ((ch == 'k' || code == PMD_KEY_ARROW_UP) && scroll_row > 0)
+            --scroll_row;
+        else if (ch >= '1' && ch <= '9')
+        {
+            uint32_t idx = (uint32_t)(ch - '1');
+            if (idx < link_count && links[idx][0])
+                load_url(links[idx], 1);
+        }
+        render_page();
+    }
+}

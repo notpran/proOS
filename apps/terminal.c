@@ -51,7 +51,7 @@ static void execute_command(char *line)
     {
         write_text("help, clear, exit\n");
         write_text("pkg list | pkg install <bundle> | pkg update <bundle>\n");
-        write_text("Install EDITOR.PMD, then launch Editor from the dock.\n");
+        write_text("Bundles: HELLO.PMD, EDITOR.PMD, TERMINAL.PMD, FILES.PMD, BROWSER.PMD\n");
         return;
     }
     if (text_equals(line, "clear"))
