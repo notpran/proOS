@@ -115,7 +115,8 @@ int icmp_receive(struct net_device *dev, const uint8_t *packet, size_t length, c
         if (payload_len > 0)
             memcpy(buffer + sizeof(struct icmp_echo_header), packet + sizeof(struct icmp_echo_header), payload_len);
         reply->checksum = 0;
-        reply->checksum = icmp_checksum(buffer, sizeof(struct icmp_echo_header) + payload_len);
+        write_be16((uint8_t *)&reply->checksum,
+                   icmp_checksum(buffer, sizeof(struct icmp_echo_header) + payload_len));
 
         return ipv4_send(dev, src_ipv4, 1u, buffer, sizeof(struct icmp_echo_header) + payload_len);
     }
@@ -137,7 +138,7 @@ int icmp_send_echo_request(struct net_device *dev, const uint8_t dst_ipv4[4], ui
     write_be16((uint8_t *)&hdr->identifier, identifier);
     write_be16((uint8_t *)&hdr->sequence, sequence);
     hdr->checksum = 0;
-    hdr->checksum = icmp_checksum(packet, sizeof(packet));
+    write_be16((uint8_t *)&hdr->checksum, icmp_checksum(packet, sizeof(packet)));
 
     return ipv4_send(dev, dst_ipv4, 1u, packet, sizeof(packet));
 }

@@ -49,6 +49,33 @@ int memcmp(const void *a, const void *b, size_t n)
     return 0;
 }
 
+int strcmp(const char *a, const char *b)
+{
+    if (!a || !b)
+        return a == b ? 0 : (a ? 1 : -1);
+    while (*a && *a == *b)
+    {
+        ++a;
+        ++b;
+    }
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+int strncmp(const char *a, const char *b, size_t n)
+{
+    if (!a || !b)
+        return a == b ? 0 : (a ? 1 : -1);
+    while (n > 0 && *a && *a == *b)
+    {
+        ++a;
+        ++b;
+        --n;
+    }
+    if (n == 0)
+        return 0;
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
 size_t strlen(const char *s)
 {
     size_t len = 0;

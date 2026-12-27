@@ -239,52 +239,40 @@ enable_a20:
     ret
 
 try_vbe_modes:
+    ; Enumerate every VBE mode the BIOS offers and keep the best 32-bpp
+    ; linear mode: exact 1920x1080 (1080p) wins via a large bonus, else
+    ; the largest resolution wins. Falls back to the legacy mode list.
     mov byte [vbe_available], 0
-    mov si, vbe_mode_list
+    mov word [vbe_best_mode], 0
+    mov dword [vbe_best_score], 0
 
-.next_mode:
-    lodsw
-    mov bx, ax
-    cmp bx, 0
+    call vbe_copy_controller_list
+    call vbe_scan_list
+    cmp word [vbe_best_mode], 0
+    jne .set_best
+
+    call vbe_copy_legacy_list
+    call vbe_scan_list
+    cmp word [vbe_best_mode], 0
     je .done
-    mov [vbe_mode_candidate], bx
 
-    push si
-    mov ax, cs
-    mov es, ax
+.set_best:
+    ; best_info -> mode_info (pm_entry reads masks from mode_info)
+    push cs
+    pop ds
+    push cs
+    pop es
+    lea si, [vbe_best_info]
     lea di, [vbe_mode_info]
     mov cx, 256 / 2
-    xor ax, ax
-    rep stosw
-    lea di, [vbe_mode_info]
-    mov cx, bx
-    mov ax, 0x4F01
-    int 0x10
-    cmp ax, 0x004F
-    jne .restore
-
-    test word [vbe_mode_info + 0x00], 0x0080
-    jz .restore
-
-    mov al, [vbe_mode_info + 0x19]
-    cmp al, 32
-    jne .restore
-
-    movzx eax, word [vbe_mode_info + 0x10]
-    cmp eax, 0
-    jne .have_pitch
-    mov eax, [vbe_mode_info + 0x40]
-    cmp eax, 0
-    je .restore
-.have_pitch:
-    mov [vbe_pitch], eax
+    rep movsw
 
     mov ax, 0x4F02
-    mov bx, [vbe_mode_candidate]
+    mov bx, [vbe_best_mode]
     or bx, 0x4000
     int 0x10
     cmp ax, 0x004F
-    jne .restore
+    jne .done
 
     mov byte [vbe_available], 1
     mov [vbe_selected_mode], bx
@@ -304,19 +292,161 @@ try_vbe_modes:
     mov eax, [vbe_mode_info + 0x28]
     mov [vbe_fb_ptr], eax
 
+    ; Pitch must come from the winning mode, not the last one scanned.
+    movzx eax, word [vbe_mode_info + 0x10]
+    test eax, eax
+    jnz .have_best_pitch
+    mov eax, [vbe_mode_info + 0x40]
+.have_best_pitch:
+    mov [vbe_pitch], eax
+
     mov eax, [vbe_pitch]
     mov ecx, [vbe_height]
     mul ecx
     mov [vbe_fb_size], eax
 
-    pop si
-    jmp .done
-
-.restore:
-    pop si
-    jmp .next_mode
-
 .done:
+    ret
+
+; Copy the BIOS VBE mode list (far ptr at controller-info +0x0E) into
+; vbe_list_buf. Returns with list_buf[0]=0 when unavailable.
+vbe_copy_controller_list:
+    push cs
+    pop es
+    lea di, [vbe_ctrl_info]
+    mov cx, 256 / 2
+    xor ax, ax
+    rep stosw
+    lea di, [vbe_ctrl_info]
+    mov ax, 0x4F00
+    int 0x10
+    cmp ax, 0x004F
+    jne .empty
+    mov si, [vbe_ctrl_info + 0x0E]
+    mov ax, [vbe_ctrl_info + 0x10]
+    test ax, ax
+    jz .empty
+    test si, si
+    jz .empty
+    mov ds, ax
+    xor bx, bx
+.copy_loop:
+    lodsw
+    cmp ax, 0
+    je .copied
+    cmp ax, 0xFFFF
+    je .copied
+    mov [es:vbe_list_buf + bx], ax
+    add bx, 2
+    cmp bx, 128
+    jb .copy_loop
+.copied:
+    mov word [es:vbe_list_buf + bx], 0
+    push cs
+    pop ds
+    ret
+.empty:
+    push cs
+    pop ds
+    push cs
+    pop es
+    mov word [vbe_list_buf], 0
+    ret
+
+vbe_copy_legacy_list:
+    push cs
+    pop ds
+    push cs
+    pop es
+    lea si, [vbe_mode_list]
+    lea di, [vbe_list_buf]
+    mov cx, 8
+.copy_old:
+    lodsw
+    stosw
+    cmp ax, 0
+    je .done_old
+    loop .copy_old
+.done_old:
+    ret
+
+; Scan vbe_list_buf, updating vbe_best_* for the best 32-bpp linear mode.
+vbe_scan_list:
+    lea ax, [vbe_list_buf]
+    mov [vbe_list_ptr], ax
+.scan_next:
+    mov si, [vbe_list_ptr]
+    lodsw
+    mov [vbe_list_ptr], si
+    mov bx, ax
+    cmp bx, 0
+    je .scan_done
+    cmp bx, 0xFFFF
+    je .scan_done
+    mov [vbe_mode_candidate], bx
+
+    push cs
+    pop es
+    lea di, [vbe_mode_info]
+    mov cx, 256 / 2
+    xor ax, ax
+    rep stosw
+    lea di, [vbe_mode_info]
+    mov cx, [vbe_mode_candidate]
+    mov ax, 0x4F01
+    int 0x10
+    cmp ax, 0x004F
+    jne .scan_next
+
+    test word [vbe_mode_info + 0x00], 0x0080
+    jz .scan_next
+    mov al, [vbe_mode_info + 0x19]
+    cmp al, 32
+    jne .scan_next
+
+    movzx ebx, word [vbe_mode_info + 0x12]
+    cmp ebx, 640
+    jb .scan_next
+    movzx ecx, word [vbe_mode_info + 0x14]
+    cmp ecx, 480
+    jb .scan_next
+
+    movzx eax, word [vbe_mode_info + 0x10]
+    test eax, eax
+    jnz .have_pitch2
+    mov eax, [vbe_mode_info + 0x40]
+    test eax, eax
+    jz .scan_next
+.have_pitch2:
+    mov edx, ebx
+    shl edx, 2
+    cmp eax, edx
+    jb .scan_next
+    mov [vbe_pitch], eax
+
+    ; score = width*height (+1080p bonus so exact 1920x1080 always wins)
+    mov eax, ebx
+    mul ecx
+    cmp ebx, 1920
+    jne .no_bonus
+    cmp ecx, 1080
+    jne .no_bonus
+    add eax, 2000000000
+.no_bonus:
+    cmp eax, [vbe_best_score]
+    jbe .scan_next
+    mov [vbe_best_score], eax
+    mov ax, [vbe_mode_candidate]
+    mov [vbe_best_mode], ax
+    push cs
+    pop es
+    lea si, [vbe_mode_info]
+    lea di, [vbe_best_info]
+    mov cx, 256 / 2
+    rep movsw
+    jmp .scan_next
+
+.scan_done:
     ret
 
 setup_gdt:
@@ -480,8 +610,15 @@ vbe_fb_size: dd 0
 vbe_mode_list:
     dw 0x143, 0x142, 0x141, 0x118, 0
 
+vbe_best_mode: dw 0
+vbe_best_score: dd 0
+vbe_list_ptr: dw 0
+
 align 4
 vbe_mode_info: times 256 db 0
+vbe_best_info: times 256 db 0
+vbe_ctrl_info: times 256 db 0
+vbe_list_buf: times 128 db 0
 
 align 4
 dap_packet:

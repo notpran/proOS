@@ -657,6 +657,37 @@ static void build_image(void)
         printf("[fat16_image] embedded BROWSER.PMD bundle (install: pkg install /Volumes/Disk0/BROWSER.PMD)\n");
     }
 
+    /* CUSTOM.PMD bundle: embeds build/custom.pmd (`make app`) when present,
+     * so a locally built C/C++/asm app can be run in-guest. */
+    {
+        uint32_t custom_size = 0;
+        uint8_t *custom_data = load_file("build/custom.pmd", &custom_size);
+        if (custom_data && custom_size > 0)
+        {
+            static const char bundle_name[11] = {'C','U','S','T','O','M',' ',' ','P','M','D'};
+            static const char bin_name[11] = {'B','I','N',' ',' ',' ',' ',' ',' ',' ',' '};
+            static const char manifest_name[11] = {'M','A','N','I','F','E','S','T','I','N','I'};
+            static const char custom_elf_name[11] = {'C','U','S','T','O','M',' ','E','L','F'};
+            static const char manifest_text[] =
+                "format=1\n"
+                "id=custom\n"
+                "name=Custom\n"
+                "version=0.1.0\n"
+                "entry=BIN/CUSTOM.ELF\n";
+            uint16_t bundle = make_subdir(0, bundle_name);
+            uint16_t bin_dir = bundle ? make_subdir(bundle, bin_name) : 0;
+
+            if (bundle)
+                append_file_in_dir(bundle, manifest_name,
+                                   (const uint8_t *)manifest_text,
+                                   (uint32_t)strlen(manifest_text));
+            if (bin_dir)
+                append_file_in_dir(bin_dir, custom_elf_name, custom_data, custom_size);
+            printf("[fat16_image] embedded CUSTOM.PMD bundle from build/custom.pmd\n");
+        }
+        free(custom_data);
+    }
+
     /* Sample HTML page for BROWSER.PMD (file:///Volumes/Disk0/HOME.HTM). */
     {
         static const char home_name[11] = {'H','O','M','E',' ',' ',' ',' ','H','T','M'};

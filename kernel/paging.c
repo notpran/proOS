@@ -20,6 +20,7 @@ static uint32_t *identity_page_tables;
 static int paging_ready;
 static int large_pages_enabled;
 static uint32_t *active_page_directory;
+static size_t paging_pages_used;
 
 static void invalidate_page(uint32_t address)
 {
@@ -237,6 +238,67 @@ int paging_user_range_accessible(const struct paging_address_space *space,
             (writable && !(entry & PAGE_WRITABLE)))
             return 0;
         if (page == last_page)
+            break;
+        page += PAGING_PAGE_SIZE;
+    }
+    return 1;
+}
+
+void *paging_alloc_pages(size_t page_count)
+{
+    if (page_count == 0 || page_count > ((size_t)-1) / PAGING_PAGE_SIZE)
+        return NULL;
+
+    size_t bytes = page_count * PAGING_PAGE_SIZE;
+    uint8_t *ptr = (uint8_t *)kalloc_aligned(bytes, PAGING_PAGE_SIZE);
+    if (!ptr)
+        return NULL;
+
+    for (size_t i = 0; i < bytes; ++i)
+        ptr[i] = 0;
+    paging_pages_used += page_count;
+    return ptr;
+}
+
+void paging_free_pages(void *ptr, size_t page_count)
+{
+    if (!ptr)
+        return;
+    if (page_count <= paging_pages_used)
+        paging_pages_used -= page_count;
+    else
+        paging_pages_used = 0;
+    kfree_aligned(ptr);
+}
+
+size_t paging_pages_in_use(void)
+{
+    return paging_pages_used;
+}
+
+int paging_range_mapped(uintptr_t address, size_t length)
+{
+    if (!paging_ready || !kernel_page_directory)
+        return 0;
+    if (length == 0)
+        return 1;
+
+    uintptr_t page = address & ~(uintptr_t)(PAGING_PAGE_SIZE - 1u);
+    uintptr_t last = (address + length - 1u) & ~(uintptr_t)(PAGING_PAGE_SIZE - 1u);
+    for (;;)
+    {
+        uint32_t dir_index = (uint32_t)(page >> 22);
+        uint32_t entry = kernel_page_directory[dir_index];
+        if ((entry & PAGE_PRESENT) == 0)
+            return 0;
+        if (!large_pages_enabled)
+        {
+            uint32_t *table = identity_page_tables + dir_index * PAGE_TABLE_ENTRIES;
+            uint32_t pte = table[(page >> 12) & (PAGE_TABLE_ENTRIES - 1u)];
+            if ((pte & PAGE_PRESENT) == 0)
+                return 0;
+        }
+        if (page == last)
             break;
         page += PAGING_PAGE_SIZE;
     }

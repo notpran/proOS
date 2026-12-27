@@ -1,5 +1,6 @@
 #include "virtio_gpu.h"
 
+#include "config.h"
 #include "klog.h"
 #include "memory.h"
 
@@ -364,6 +365,16 @@ static void gpu_query_display_info(struct virtio_gpu_mode *mode)
         klog_warn("virtio-gpu: GET_DISPLAY_INFO failed, using default mode");
     }
     kfree(response);
+
+    /* Prefer a 1080p scanout: the host mode often reflects the window
+     * size (1024x768 under headless/QEMU defaults), while a 1920x1080
+     * resource is accepted by virtio-gpu hosts and scaled to fit. */
+    if (mode->width < CONFIG_DISPLAY_WIDTH || mode->height < CONFIG_DISPLAY_HEIGHT)
+    {
+        mode->width = CONFIG_DISPLAY_WIDTH;
+        mode->height = CONFIG_DISPLAY_HEIGHT;
+        klog_info("virtio-gpu: 1080p scanout requested (1920x1080)");
+    }
 }
 
 int virtio_gpu_init(void)

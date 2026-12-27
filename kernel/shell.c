@@ -27,6 +27,12 @@
 #include "arp.h"
 #include "ipv4.h"
 #include "icmp.h"
+#include "udp.h"
+#include "tcp.h"
+#include "dns.h"
+#include "dhcp.h"
+#include "http.h"
+#include "paging.h"
 #include "pic.h"
 #include "security.h"
 #include "user/inputd.h"
@@ -2825,6 +2831,10 @@ static void command_net_help(void)
     vga_write_line("  net arp <ipv4>  - resolve/display ARP entry");
     vga_write_line("  net ping <ipv4> - send ICMP echo request");
     vga_write_line("  net ip [ipv4]   - show or set local IPv4");
+    vga_write_line("  net dhcp        - DHCP lease (UDP broadcast)");
+    vga_write_line("  net dns <host>  - resolve hostname (DNS cache)");
+    vga_write_line("  net http <url>  - HTTP/1.0 GET over TCP (HTTP cache)");
+    vga_write_line("  net cache [clear] - show/clear ARP+DNS+HTTP caches");
 }
 
 static void command_net_list(void)
@@ -3329,6 +3339,235 @@ static void command_net_ping(const char *args)
     shell_recover_input();
 }
 
+static void command_net_dhcp(void)
+{
+    struct net_device *dev = shell_default_net_device();
+    if (!dev)
+    {
+        vga_write_line("net: no interfaces registered");
+        shell_recover_input();
+        return;
+    }
+    vga_write_line("net: DHCP discover...");
+    if (dhcp_discover(dev, 3u * 250u * 3u) < 0)
+    {
+        vga_write_line("net: DHCP failed (no lease)");
+        shell_recover_input();
+        return;
+    }
+    uint8_t ip[4];
+    uint8_t gw[4];
+    uint8_t dns[4];
+    ipv4_get_address(ip);
+    ipv4_get_gateway(gw);
+    dns_get_server(dns);
+    char ip_text[32];
+    char gw_text[32];
+    char dns_text[32];
+    format_ipv4_address(ip, ip_text, sizeof(ip_text));
+    format_ipv4_address(gw, gw_text, sizeof(gw_text));
+    format_ipv4_address(dns, dns_text, sizeof(dns_text));
+    vga_write("net: leased ");
+    vga_write(ip_text);
+    vga_write(" gw=");
+    vga_write(gw_text);
+    vga_write(" dns=");
+    vga_write_line(dns_text);
+    shell_recover_input();
+}
+
+static void command_net_dns(const char *args)
+{
+    struct net_device *dev = shell_default_net_device();
+    if (!dev)
+    {
+        vga_write_line("net: no interfaces registered");
+        shell_recover_input();
+        return;
+    }
+    const char *token = skip_spaces(args ? args : "");
+    if (*token == '\0')
+    {
+        vga_write_line("Usage: net dns <host>");
+        shell_recover_input();
+        return;
+    }
+    char host[64];
+    size_t idx = 0;
+    while (token[idx] && token[idx] != ' ' && idx + 1 < sizeof(host))
+    {
+        host[idx] = token[idx];
+        ++idx;
+    }
+    if (token[idx] != '\0' && token[idx] != ' ')
+    {
+        vga_write_line("net: hostname too long");
+        shell_recover_input();
+        return;
+    }
+    host[idx] = '\0';
+    if (*skip_spaces(token + idx))
+    {
+        vga_write_line("Usage: net dns <host>");
+        shell_recover_input();
+        return;
+    }
+    uint8_t ip[4];
+    int from_cache = 0;
+    if (dns_resolve_ex(dev, host, ip, 3u * 250u * 3u, &from_cache) < 0)
+    {
+        vga_write_line("net: DNS resolution failed");
+        shell_recover_input();
+        return;
+    }
+    char ip_text[32];
+    format_ipv4_address(ip, ip_text, sizeof(ip_text));
+    vga_write("net: ");
+    vga_write(host);
+    vga_write(" -> ");
+    vga_write(ip_text);
+    vga_write_line(from_cache ? " (DNS cache)" : "");
+    shell_recover_input();
+}
+
+static void command_net_http(const char *args)
+{
+    struct net_device *dev = shell_default_net_device();
+    if (!dev)
+    {
+        vga_write_line("net: no interfaces registered");
+        shell_recover_input();
+        return;
+    }
+    const char *token = skip_spaces(args ? args : "");
+    if (*token == '\0')
+    {
+        vga_write_line("Usage: net http <url>");
+        shell_recover_input();
+        return;
+    }
+    char url[128];
+    size_t idx = 0;
+    while (token[idx] && token[idx] != ' ' && idx + 1 < sizeof(url))
+    {
+        url[idx] = token[idx];
+        ++idx;
+    }
+    if (token[idx] != '\0' && token[idx] != ' ')
+    {
+        vga_write_line("net: URL too long");
+        shell_recover_input();
+        return;
+    }
+    url[idx] = '\0';
+    if (*skip_spaces(token + idx))
+    {
+        vga_write_line("Usage: net http <url>");
+        shell_recover_input();
+        return;
+    }
+
+    /* Page-backed response buffer: 3 pages (12288 bytes). */
+    uint8_t *body = (uint8_t *)paging_alloc_pages(3);
+    if (!body)
+    {
+        vga_write_line("net: out of memory for response");
+        shell_recover_input();
+        return;
+    }
+
+    size_t body_len = 0;
+    int status = 0;
+    int from_cache = 0;
+    size_t pages_before = paging_pages_in_use();
+    int rc = http_get(dev, url, body, 3u * PAGING_PAGE_SIZE, &body_len, &status, 1, &from_cache);
+    if (rc < 0)
+    {
+        char err_buf[32];
+        write_u64((uint64_t)(uint32_t)(-rc), err_buf);
+        vga_write("net: http failed (code ");
+        vga_write(err_buf);
+        vga_write_line(")");
+        paging_free_pages(body, 3);
+        shell_recover_input();
+        return;
+    }
+
+    char status_buf[32];
+    char len_buf[32];
+    write_u64((uint64_t)status, status_buf);
+    write_u64((uint64_t)body_len, len_buf);
+    vga_write("net: HTTP ");
+    vga_write(status_buf);
+    vga_write(" ");
+    vga_write(len_buf);
+    vga_write_line(from_cache ? " bytes (HTTP cache)" : " bytes");
+
+    char pages_buf[32];
+    write_u64((uint64_t)paging_pages_in_use(), pages_buf);
+    (void)pages_before;
+    vga_write("net: paging pages in use: ");
+    vga_write_line(pages_buf);
+
+    /* Print body line by line. */
+    size_t pos = 0;
+    while (pos < body_len)
+    {
+        /* collect one line */
+        char line[160];
+        size_t li = 0;
+        while (pos < body_len && body[pos] != '\n' && li + 1 < sizeof(line))
+        {
+            char c = (char)body[pos++];
+            if (c != '\r')
+                line[li++] = c;
+        }
+        while (pos < body_len && body[pos] != '\n')
+            ++pos;
+        if (pos < body_len && body[pos] == '\n')
+            ++pos;
+        line[li] = '\0';
+        vga_write_line(line);
+    }
+
+    paging_free_pages(body, 3);
+    shell_recover_input();
+}
+
+static void command_net_cache(const char *args)
+{
+    const char *token = skip_spaces(args ? args : "");
+    if (*token && shell_str_equals(token, "clear"))
+    {
+        arp_cache_clear();
+        dns_cache_clear();
+        http_cache_clear();
+        vga_write_line("net: ARP/DNS/HTTP caches cleared");
+        return;
+    }
+    if (*token)
+    {
+        vga_write_line("Usage: net cache [clear]");
+        return;
+    }
+    char arp_buf[32];
+    char dns_buf[32];
+    char http_buf[32];
+    char pages_buf[32];
+    write_u64((uint64_t)arp_cache_count(), arp_buf);
+    write_u64((uint64_t)dns_cache_count(), dns_buf);
+    write_u64((uint64_t)http_cache_count(), http_buf);
+    write_u64((uint64_t)paging_pages_in_use(), pages_buf);
+    vga_write("net: cache ARP=");
+    vga_write(arp_buf);
+    vga_write(" DNS=");
+    vga_write(dns_buf);
+    vga_write(" HTTP=");
+    vga_write(http_buf);
+    vga_write(" pagingPages=");
+    vga_write_line(pages_buf);
+}
+
 static void command_net_ip(const char *args)
 {
     uint8_t current[4];
@@ -3463,6 +3702,27 @@ static void command_net(const char *args)
     else if (shell_str_equals(token, "ip"))
     {
         command_net_ip(rest);
+    }
+    else if (shell_str_equals(token, "dhcp"))
+    {
+        if (*rest)
+        {
+            vga_write_line("Usage: net dhcp");
+            return;
+        }
+        command_net_dhcp();
+    }
+    else if (shell_str_equals(token, "dns"))
+    {
+        command_net_dns(rest);
+    }
+    else if (shell_str_equals(token, "http"))
+    {
+        command_net_http(rest);
+    }
+    else if (shell_str_equals(token, "cache"))
+    {
+        command_net_cache(rest);
     }
     else
     {

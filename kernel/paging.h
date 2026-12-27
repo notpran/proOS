@@ -1,6 +1,7 @@
 #ifndef PAGING_H
 #define PAGING_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define PAGING_PAGE_SIZE 4096u
@@ -23,5 +24,13 @@ int paging_map_user_page(struct paging_address_space *space, uint32_t virtual_ad
 int paging_unmap_user_page(struct paging_address_space *space, uint32_t virtual_address);
 int paging_user_range_accessible(const struct paging_address_space *space,
                                  uint32_t address, uint32_t length, int writable);
+
+/* Page-aligned, zeroed kernel buffers (backed by the kernel heap, which the
+ * identity-mapped kernel page directory covers). Used for network buffers
+ * and caches so their footprint is tracked in whole pages. */
+void *paging_alloc_pages(size_t page_count);
+void paging_free_pages(void *ptr, size_t page_count);
+size_t paging_pages_in_use(void);
+int paging_range_mapped(uintptr_t address, size_t length);
 
 #endif

@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum pmd_syscall_number
 {
     PMD_SYS_WRITE = 0,
@@ -146,5 +150,9 @@ static inline void pmd_exit(int32_t status)
 }
 
 int main(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

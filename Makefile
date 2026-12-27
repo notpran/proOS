@@ -28,9 +28,16 @@ endif
 
 QEMU_RUN_ENV :=
 QEMU_VIDEO_FLAGS :=
+# QEMU user networking (slirp): DHCP 10.0.2.15/24, gateway 10.0.2.2,
+# DNS 10.0.2.3, host reachable at 10.0.2.2. Gives the e1000 kernel stack
+# a live network to run TCP/HTTP against.
+QEMU_NET_FLAGS := -device e1000,netdev=net0 -netdev user,id=net0
 ifeq ($(OS),Linux)
     QEMU_RUN_ENV := GDK_BACKEND=x11
-    QEMU_VIDEO_FLAGS := -vga qxl
+    # Virtio-GPU gives a true 1920x1080 scanout that fills the window.
+    # The QXL/VBE path caps at 800x600 in SeaVGABIOS, leaving a small
+    # desktop centred in a mostly-black window.
+    QEMU_VIDEO_FLAGS := -vga none -device virtio-gpu-pci
 endif
 
 # Executable extension for host tools.
@@ -82,11 +89,11 @@ ISO_IMG := $(BUILD_DIR)/proos.iso
 FAT16_IMG_TOOL := $(BUILD_DIR)/fat16_image$(EXEEXT)
 FAT16_IMG := $(BUILD_DIR)/fat16.img
 FAT16_SECTORS := 512
-STAGE2_SECTORS := 4
-# Reserve 384 KiB for the kernel; the current image is about 325 KiB.
+STAGE2_SECTORS := 6
+# Reserve 448 KiB for the kernel (current image ~377 KiB incl. TCP/HTTP).
 # Keep headroom so stage2 never truncates the loaded kernel.
-KERNEL_SECTORS := 768
-KERNEL_OFFSET := 5
+KERNEL_SECTORS := 896
+KERNEL_OFFSET := 7
 FAT16_OFFSET := $(shell expr $(KERNEL_OFFSET) + $(KERNEL_SECTORS))
 
 IMG_SECTORS := 2880
@@ -142,6 +149,11 @@ KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/arp.o \
 		   $(BUILD_DIR)/ipv4.o \
 		   $(BUILD_DIR)/icmp.o \
+		   $(BUILD_DIR)/udp.o \
+		   $(BUILD_DIR)/tcp.o \
+		   $(BUILD_DIR)/dns.o \
+		   $(BUILD_DIR)/dhcp.o \
+		   $(BUILD_DIR)/http.o \
 		   $(BUILD_DIR)/volmgr.o \
 		   $(BUILD_DIR)/blockdev.o \
 		   $(BUILD_DIR)/partition.o \
@@ -194,7 +206,7 @@ $(EMBEDDED_FONT_OBJ): $(EMBEDDED_FONT) | $(BUILD_DIR)
 	$(OBJCOPY) -I binary -O elf32-i386 -B i386 --rename-section .data=.rodata,alloc,load,readonly,data,contents $< $@
 endif
 
-.PHONY: all clean run-qemu run-qemu-virtio run-qemu-virtio-serial run-debug run-debug-virtio run-gdb gdb qemu-test iso FORCE
+.PHONY: all clean run-qemu run-qemu-virtio run-qemu-virtio-serial run-debug run-debug-virtio run-gdb gdb qemu-test iso app FORCE
  
 all: $(DISK_IMG)
 
@@ -295,7 +307,24 @@ $(BUILD_DIR)/browser.pmd: apps/browser.c apps/runtime.c apps/start.S apps/linker
 	$(CC) $(CFLAGS) -Iapps -c apps/browser.c -o $(BUILD_DIR)/apps_browser.o
 	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_browser.o -o $@
 
-$(FAT16_IMG): $(FAT16_IMG_TOOL) $(DISK_MODULE_MODS) $(BUILD_DIR)/hello.pmd $(BUILD_DIR)/editor.pmd $(BUILD_DIR)/terminal.pmd $(BUILD_DIR)/files.pmd $(BUILD_DIR)/browser.pmd | $(BUILD_DIR)
+# Custom low-level app: make app APP_SRC=path/to/app.c (also .cpp / .asm)
+# APP_OUT defaults to build/custom.pmd; rebuilding the image embeds it as
+# CUSTOM.PMD/BIN/CUSTOM.ELF (run it in-guest: run /Volumes/Disk0/CUSTOM.PMD/BIN/CUSTOM.ELF).
+APP_SRC ?= apps/hello.c
+APP_OUT ?= $(BUILD_DIR)/custom.pmd
+app: $(APP_SRC) apps/runtime.c apps/start.S apps/linker.ld apps/sdk/proos.h | $(BUILD_DIR)
+	@mkdir -p $(dir $(APP_OUT))
+	$(CC) $(ASM_CPP_FLAGS) -c apps/start.S -o $(BUILD_DIR)/apps_start.o
+	$(CC) $(CFLAGS) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
+	@case "$(APP_SRC)" in \
+		*.cpp|*.cc|*.cxx) $(CXX) $(CXXFLAGS) -Iapps -c $(APP_SRC) -o $(BUILD_DIR)/apps_custom.o ;; \
+		*.asm) $(NASM) -f elf32 $(APP_SRC) -o $(BUILD_DIR)/apps_custom.o ;; \
+		*) $(CC) $(CFLAGS) -Iapps -c $(APP_SRC) -o $(BUILD_DIR)/apps_custom.o ;; \
+	esac
+	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_custom.o -o $(APP_OUT)
+	@echo "[app] built $(APP_OUT) — rebuild the disk image to embed it as CUSTOM.PMD (make), then in-guest: run /Volumes/Disk0/CUSTOM.PMD/BIN/CUSTOM.ELF"
+
+$(FAT16_IMG): $(FAT16_IMG_TOOL) $(DISK_MODULE_MODS) $(BUILD_DIR)/hello.pmd $(BUILD_DIR)/editor.pmd $(BUILD_DIR)/terminal.pmd $(BUILD_DIR)/files.pmd $(BUILD_DIR)/browser.pmd $(wildcard $(BUILD_DIR)/custom.pmd) | $(BUILD_DIR)
 	$< $@
 
 $(DISK_IMG): $(STAGE1) $(STAGE2) $(KERNEL_BIN) $(FAT16_IMG) | $(BUILD_DIR)
@@ -313,13 +342,13 @@ $(ISO_IMG): $(DISK_IMG)
 iso: $(ISO_IMG)
 
 run-qemu: $(DISK_IMG)
-	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG)
+	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG) $(QEMU_NET_FLAGS)
 
 run-qemu-virtio: $(DISK_IMG)
-	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -drive format=raw,file=$(DISK_IMG)
+	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -drive format=raw,file=$(DISK_IMG) $(QEMU_NET_FLAGS)
 
 run-qemu-virtio-serial: $(DISK_IMG)
-	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -serial stdio -drive format=raw,file=$(DISK_IMG)
+	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -serial stdio -drive format=raw,file=$(DISK_IMG) $(QEMU_NET_FLAGS)
 
 run-debug: $(DISK_IMG)
 	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log

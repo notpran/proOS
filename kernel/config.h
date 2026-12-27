@@ -31,6 +31,11 @@
 #define CONFIG_CONSOLE_MAX_ROWS    64
 #define CONFIG_CONSOLE_MAX_COLS    160
 
+/* Preferred desktop scanout: 1080p (both VBE stage2 and Virtio-GPU
+ * request this exact mode when the hardware offers it). */
+#define CONFIG_DISPLAY_WIDTH       1920u
+#define CONFIG_DISPLAY_HEIGHT      1080u
+
 #define CONFIG_SCHED_PRIORITY_LEVELS    4
 #define CONFIG_SCHED_DEFAULT_TIMESLICE   4
 #define CONFIG_SCHED_MAX_DYNAMIC_BOOST   1

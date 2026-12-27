@@ -159,34 +159,123 @@ void gui_shell_draw_text(gfx_surface_t *surface, int x, int y, const char *text,
     draw_text(surface, x, y, text, color);
 }
 
+/* Built-in dock, left to right: Files, Browser, Terminal, Wiki, Editor.
+ * Files/Browser launch their bundled PMD apps (or the installed copy). */
+static const char *dock_builtin_names[SHELL_DOCK_BUILTIN_ITEMS] = {
+    "Files", "Browser", "Terminal", "Wiki", "Editor"
+};
+
+static int dock_str_equal(const char *a, const char *b)
+{
+    size_t i = 0;
+    if (!a || !b)
+        return 0;
+    while (a[i] && a[i] == b[i])
+        ++i;
+    return a[i] == b[i];
+}
+
+static int dock_launch_app(const char *id, const char *bundled_entry)
+{
+    for (size_t i = 0; i < dock_app_count; ++i)
+    {
+        if (dock_str_equal(dock_apps[i].id, id))
+            return pmd_package_launch(dock_apps[i].entry_path);
+    }
+    if (bundled_entry)
+        return pmd_package_launch(bundled_entry);
+    return -1;
+}
+
+static const char dock_wiki_text[] =
+    "proOS Developer Wiki\n"
+    "====================\n\n"
+    "DOCK (simple, always there)\n"
+    "  Files    browse Disk0, /Users and /Temp\n"
+    "  Browser  lightweight text browser (local file:// pages)\n"
+    "  Terminal shell: help, ls, cat, pkg, net, run\n"
+    "  Wiki     this page\n"
+    "  Editor   text editor for /Users/ and /Temp/ files\n"
+    "Installed .PMD apps appear after the built-ins.\n\n"
+    "YOUR DATA\n"
+    "  /Volumes/Disk0  boot FAT volume (bundles incl. CUSTOM.PMD)\n"
+    "  /Users/         your documents (Editor/Open, survives in RAMFS)\n"
+    "  /Temp/          scratch files (this wiki lives here)\n"
+    "  pkg install /Volumes/Disk0/FILES.PMD  installs an app to the dock\n\n"
+    "NETWORK (kernel TCP stack)\n"
+    "  net dhcp                  lease IP/gateway/DNS (QEMU user-net)\n"
+    "  net dns example.com       resolve via DNS cache\n"
+    "  net http http://host/x    HTTP/1.0 GET over TCP (cached)\n"
+    "  net cache                 ARP/DNS/HTTP cache sizes + pages\n"
+    "  net ping 10.0.2.2 4       ICMP check\n"
+    "  Local pages: net http http://10.0.2.2:18080/hello.txt\n\n"
+    "RUNNING APPS\n"
+    "  run /Volumes/Disk0/HELLO.PMD/BIN/HELLO.ELF\n"
+    "  pmdcheck <file.pmd>       validate a raw ELF32 app image first\n\n"
+    "BUILDING CUSTOM APPS (on the host, then `make` to embed)\n"
+    "  C:    make app APP_SRC=apps/hello.c\n"
+    "  C++:  make app APP_SRC=myapp.cpp   (freestanding, no exceptions/RTTI)\n"
+    "  ASM:  make app APP_SRC=myapp.asm   (NASM elf32; export a `main:` label)\n"
+    "  Rust: nightly rustc, target i686-unknown-none, panic=abort,\n"
+    "        no_std + core only; emit an elf32 object and link it the\n"
+    "        same way (not wired into the Makefile yet).\n"
+    "  Apps include sdk/proos.h, define int main(void), use pmd_write()\n"
+    "  etc. Link: apps/start.S + apps/runtime.c + your object with\n"
+    "  apps/linker.ld == build/custom.pmd (see docs/native-applications.md).\n"
+    "  Then: make        embeds CUSTOM.PMD/BIN/CUSTOM.ELF in the image\n"
+    "        run /Volumes/Disk0/CUSTOM.PMD/BIN/CUSTOM.ELF\n"
+    "  Keep custom images under 8192 bytes (VFS read limit).\n\n"
+    "PACKAGES\n"
+    "  pkg install /Volumes/Disk0/MYAPP.PMD   bundle = MANIFEST.INI +\n"
+    "  BIN/<app>.ELF (+ optional ASSETS/ICON.BMP) -> dock tile.\n";
+
+static int dock_open_wiki(void)
+{
+    size_t len = 0;
+    while (dock_wiki_text[len])
+        ++len;
+    if (vfs_write_file("/Temp/WIKI.TXT", dock_wiki_text, len) < 0)
+        return -1;
+    return gui_editor_open_path("/Temp/WIKI.TXT");
+}
+
 static void draw_icon(gfx_surface_t *surface, int x, int y, int item, uint32_t color)
 {
     gfx_fill_rect(surface, x, y, 28, 28, color);
     gfx_draw_rect(surface, x, y, 28, 28, SHELL_DOCK_EDGE);
     if (item == 0)
     {
-        gfx_fill_rect(surface, x + 7, y + 7, 14, 14, SHELL_MENU_COLOR);
-        gfx_draw_rect(surface, x + 10, y + 10, 8, 8, color);
+        /* Files: folder */
+        gfx_fill_rect(surface, x + 5, y + 8, 18, 13, SHELL_MENU_COLOR);
+        gfx_fill_rect(surface, x + 5, y + 5, 7, 4, SHELL_MENU_COLOR);
+        gfx_fill_rect(surface, x + 7, y + 11, 14, 2, color);
     }
     else if (item == 1)
     {
-        gfx_draw_line(surface, x + 6, y + 21, x + 21, y + 6, SHELL_MENU_COLOR);
-        gfx_draw_line(surface, x + 7, y + 7, x + 21, y + 21, SHELL_MENU_COLOR);
+        /* Browser: globe */
+        gfx_draw_rect(surface, x + 6, y + 6, 16, 16, SHELL_MENU_COLOR);
+        gfx_draw_line(surface, x + 6, y + 14, x + 21, y + 14, SHELL_MENU_COLOR);
+        gfx_draw_line(surface, x + 14, y + 6, x + 14, y + 21, SHELL_MENU_COLOR);
     }
     else if (item == 2)
     {
+        /* Terminal: prompt + lines */
         gfx_fill_rect(surface, x + 6, y + 6, 16, 5, SHELL_MENU_COLOR);
         gfx_fill_rect(surface, x + 6, y + 15, 16, 7, SHELL_MENU_COLOR);
     }
     else if (item == 3)
     {
-        gfx_draw_rect(surface, x + 6, y + 6, 16, 16, SHELL_MENU_COLOR);
-        gfx_fill_rect(surface, x + 10, y + 10, 8, 8, SHELL_MENU_COLOR);
+        /* Wiki: open book / question page */
+        gfx_fill_rect(surface, x + 7, y + 5, 14, 18, SHELL_MENU_COLOR);
+        gfx_fill_rect(surface, x + 10, y + 10, 8, 2, color);
+        gfx_fill_rect(surface, x + 10, y + 15, 8, 2, color);
     }
     else
     {
-        gfx_draw_line(surface, x + 7, y + 21, x + 14, y + 7, SHELL_MENU_COLOR);
-        gfx_draw_line(surface, x + 14, y + 7, x + 21, y + 21, SHELL_MENU_COLOR);
+        /* Editor: pencil on page */
+        gfx_fill_rect(surface, x + 6, y + 6, 16, 16, SHELL_MENU_COLOR);
+        gfx_draw_line(surface, x + 8, y + 20, x + 19, y + 9, color);
+        gfx_draw_line(surface, x + 17, y + 7, x + 21, y + 11, color);
     }
 }
 
@@ -517,10 +606,11 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
                                   SHELL_DOCK_HOVER);
             }
         }
-        if (dock_hover >= SHELL_DOCK_BUILTIN_ITEMS &&
-            dock_hover < SHELL_DOCK_BUILTIN_ITEMS + (int)dock_app_count)
+        if (dock_hover >= 0 && dock_hover < dock_count)
         {
-            const char *name = dock_apps[(size_t)(dock_hover - SHELL_DOCK_BUILTIN_ITEMS)].name;
+            const char *name = (dock_hover < SHELL_DOCK_BUILTIN_ITEMS)
+                                   ? dock_builtin_names[dock_hover]
+                                   : dock_apps[(size_t)(dock_hover - SHELL_DOCK_BUILTIN_ITEMS)].name;
             size_t name_len = 0;
             int label_x;
             while (name[name_len])
@@ -632,8 +722,22 @@ int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
     if (dock_item >= 0)
     {
         dock_selected = dock_item;
-        if (dock_item == 2 && gui_terminal_open() < 0)
+        if (dock_item == 0)
+        {
+            if (dock_launch_app("files", "/Volumes/Disk0/FILES.PMD/BIN/FILES.ELF") < 0)
+                klog_error("gui: failed to launch Files");
+        }
+        else if (dock_item == 1)
+        {
+            if (dock_launch_app("browser", "/Volumes/Disk0/BROWSER.PMD/BIN/BROWSER.ELF") < 0)
+                klog_error("gui: failed to launch Browser");
+        }
+        else if (dock_item == 2 && gui_terminal_open() < 0)
             klog_error("gui: failed to open dock terminal");
+        else if (dock_item == 3 && dock_open_wiki() < 0)
+            klog_error("gui: failed to open Wiki");
+        else if (dock_item == 4 && gui_editor_open() < 0)
+            klog_error("gui: failed to open Editor");
         else if (dock_item >= SHELL_DOCK_BUILTIN_ITEMS &&
                  dock_item < SHELL_DOCK_BUILTIN_ITEMS + (int)dock_app_count)
         {

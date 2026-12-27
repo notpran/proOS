@@ -902,7 +902,7 @@ static void editor_window_event(gui_window_t *window, const gui_event_t *event)
     render_editor(window);
 }
 
-int gui_editor_open(void)
+static int gui_editor_open_internal(const char *path)
 {
     const framebuffer_t *framebuffer = gfx_framebuffer();
     uint32_t width;
@@ -916,6 +916,11 @@ int gui_editor_open(void)
         gui_window_restore(editor.window);
         gui_window_show(editor.window);
         gui_window_focus(editor.window);
+        if (path)
+        {
+            if (editor_load_file(path) == 0)
+                render_editor(editor.window);
+        }
         return 0;
     }
 
@@ -945,6 +950,20 @@ int gui_editor_open(void)
     update_title();
     gui_window_show(editor.window);
     gui_window_focus(editor.window);
+    if (path)
+        (void)editor_load_file(path);
     render_editor(editor.window);
     return 0;
+}
+
+int gui_editor_open(void)
+{
+    return gui_editor_open_internal(NULL);
+}
+
+int gui_editor_open_path(const char *path)
+{
+    if (!path || !path[0])
+        return -1;
+    return gui_editor_open_internal(path);
 }
