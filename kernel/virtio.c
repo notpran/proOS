@@ -24,7 +24,7 @@
 #define VIRTIO_COMMON_QUEUE_DEVICE 0x30u
 
 #define VIRTIO_QUEUE_MAX_SIZE 256u
-#define VIRTIO_SUBMIT_POLL_LIMIT 1000000u
+#define VIRTIO_SUBMIT_POLL_LIMIT 200000000u
 
 static inline void virtio_barrier(void)
 {
@@ -155,25 +155,24 @@ static int virtio_parse_capabilities(struct virtio_device *dev)
     return (dev->common_cfg && dev->notify_cfg) ? 0 : -1;
 }
 
-static int virtio_negotiate_features(struct virtio_device *dev)
+static int virtio_negotiate_features(struct virtio_device *dev, uint64_t extra_features)
 {
-    uint32_t offered_lo;
-    uint32_t offered_hi;
+    uint64_t offered;
     uint64_t accepted = 0;
     uint8_t status;
 
     common_write32(dev, VIRTIO_COMMON_DEVICE_FEATURE_SELECT, 0u);
-    offered_lo = common_read32(dev, VIRTIO_COMMON_DEVICE_FEATURE);
+    offered = common_read32(dev, VIRTIO_COMMON_DEVICE_FEATURE);
     common_write32(dev, VIRTIO_COMMON_DEVICE_FEATURE_SELECT, 1u);
-    offered_hi = common_read32(dev, VIRTIO_COMMON_DEVICE_FEATURE);
+    offered |= (uint64_t)common_read32(dev, VIRTIO_COMMON_DEVICE_FEATURE) << 32;
 
-    if ((offered_hi & (1u << (VIRTIO_F_VERSION_1 - 32u))) == 0)
+    if ((offered & ((uint64_t)1u << VIRTIO_F_VERSION_1)) == 0)
     {
         klog_error("virtio: device does not offer VIRTIO_F_VERSION_1");
         return -1;
     }
     accepted |= (uint64_t)1u << VIRTIO_F_VERSION_1;
-    (void)offered_lo;
+    accepted |= offered & extra_features;
 
     common_write32(dev, VIRTIO_COMMON_DRIVER_FEATURE_SELECT, 0u);
     common_write32(dev, VIRTIO_COMMON_DRIVER_FEATURE, (uint32_t)accepted);
@@ -192,7 +191,8 @@ static int virtio_negotiate_features(struct virtio_device *dev)
     return 0;
 }
 
-int virtio_pci_probe(struct virtio_device *dev, uint16_t pci_device_id)
+int virtio_pci_probe_ex(struct virtio_device *dev, uint16_t pci_device_id,
+                        uint64_t extra_features)
 {
     uint32_t timeout;
     uint8_t status;
@@ -234,7 +234,7 @@ int virtio_pci_probe(struct virtio_device *dev, uint16_t pci_device_id)
     status = device_status_read(dev);
     device_status_write(dev, (uint8_t)(status | VIRTIO_STATUS_DRIVER));
 
-    if (virtio_negotiate_features(dev) < 0)
+    if (virtio_negotiate_features(dev, extra_features) < 0)
     {
         device_status_write(dev, VIRTIO_STATUS_FAILED);
         return -1;
@@ -242,6 +242,11 @@ int virtio_pci_probe(struct virtio_device *dev, uint16_t pci_device_id)
 
     dev->initialized = 1;
     return 0;
+}
+
+int virtio_pci_probe(struct virtio_device *dev, uint16_t pci_device_id)
+{
+    return virtio_pci_probe_ex(dev, pci_device_id, 0u);
 }
 
 int virtio_pci_finish_init(struct virtio_device *dev)

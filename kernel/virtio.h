@@ -112,9 +112,12 @@ struct virtio_sg
 /*
  * Find and initialise the transport for a modern Virtio PCI device with
  * the given PCI device id. Resets the device, acknowledges it, and
- * negotiates VIRTIO_F_VERSION_1. Callers must set up their virtqueues
- * and then call virtio_pci_finish_init() (sets DRIVER_OK).
+ * negotiates VIRTIO_F_VERSION_1 plus any extra_features the device
+ * offers (stored in dev->accepted_features). Callers must set up their
+ * virtqueues and then call virtio_pci_finish_init() (sets DRIVER_OK).
  */
+int virtio_pci_probe_ex(struct virtio_device *dev, uint16_t pci_device_id,
+                        uint64_t extra_features);
 int virtio_pci_probe(struct virtio_device *dev, uint16_t pci_device_id);
 
 /* Mark the device ready for operation (DRIVER_OK). */

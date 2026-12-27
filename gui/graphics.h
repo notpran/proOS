@@ -47,6 +47,7 @@ void gfx_fill_rect(gfx_surface_t *surface, int x, int y, int width, int height, 
 void gfx_draw_rect(gfx_surface_t *surface, int x, int y, int width, int height, uint32_t color);
 void gfx_draw_line(gfx_surface_t *surface, int x0, int y0, int x1, int y1, uint32_t color);
 void gfx_blit(gfx_surface_t *dst, const gfx_surface_t *src, int dst_x, int dst_y);
+void gfx_blit_alpha(gfx_surface_t *dst, const gfx_surface_t *src, int dst_x, int dst_y, uint8_t opacity);
 void gfx_present(void);
 
 gfx_surface_t *gfx_surface_create(uint32_t width, uint32_t height);

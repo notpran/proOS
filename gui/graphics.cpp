@@ -227,6 +227,14 @@ public:
 
     void blit(gfx_surface_t *dst, const gfx_surface_t *src, int dst_x, int dst_y)
     {
+        blit_alpha(dst, src, dst_x, dst_y, 255u);
+    }
+
+    /* Blend a source surface onto a destination surface. Colors are packed
+     * 0x00RRGGBB; opacity is the layer alpha (0 = transparent, 255 = opaque). */
+    void blit_alpha(gfx_surface_t *dst, const gfx_surface_t *src, int dst_x, int dst_y,
+                    uint8_t opacity)
+    {
         int64_t source_x = 0;
         int64_t source_y = 0;
         int64_t target_x = dst_x;
@@ -234,7 +242,7 @@ public:
         int64_t width;
         int64_t height;
 
-        if (!dst || !src || !dst->pixels || !src->pixels ||
+        if (opacity == 0 || !dst || !src || !dst->pixels || !src->pixels ||
             dst->stride < dst->width || src->stride < src->width)
             return;
         width = src->width;
@@ -262,8 +270,28 @@ public:
         {
             uint32_t *out = dst->pixels + (size_t)(target_y + row) * dst->stride + (size_t)target_x;
             const uint32_t *in = src->pixels + (size_t)(source_y + row) * src->stride + (size_t)source_x;
-            for (int64_t col = 0; col < width; ++col)
-                out[col] = in[col];
+            if (opacity == 255u)
+            {
+                for (int64_t col = 0; col < width; ++col)
+                    out[col] = in[col];
+            }
+            else
+            {
+                uint32_t alpha = opacity;
+                uint32_t inverse = 255u - alpha;
+                for (int64_t col = 0; col < width; ++col)
+                {
+                    uint32_t src_pixel = in[col];
+                    uint32_t dst_pixel = out[col];
+                    uint32_t red = blend_channel((src_pixel >> 16) & 0xFFu,
+                                                (dst_pixel >> 16) & 0xFFu, alpha, inverse);
+                    uint32_t green = blend_channel((src_pixel >> 8) & 0xFFu,
+                                                  (dst_pixel >> 8) & 0xFFu, alpha, inverse);
+                    uint32_t blue = blend_channel(src_pixel & 0xFFu,
+                                                 dst_pixel & 0xFFu, alpha, inverse);
+                    out[col] = (red << 16) | (green << 8) | blue;
+                }
+            }
         }
     }
 
@@ -315,6 +343,14 @@ public:
     }
 
 private:
+    /* Divide by 255 with a rounding shift; exact for the 0..65025 range. */
+    static uint32_t blend_channel(uint32_t source, uint32_t target, uint32_t alpha,
+                                  uint32_t inverse)
+    {
+        uint32_t sum = source * alpha + target * inverse + 127u;
+        return (sum + (sum >> 8)) >> 8;
+    }
+
     bool allocate_backbuffer(uint32_t width, uint32_t height, uint32_t stride)
     {
         size_t backbuffer_bytes;
@@ -464,6 +500,10 @@ void gfx_draw_line(gfx_surface_t *surface, int x0, int y0, int x1, int y1, uint3
 void gfx_blit(gfx_surface_t *dst, const gfx_surface_t *src, int dst_x, int dst_y)
 {
     core.blit(dst, src, dst_x, dst_y);
+}
+void gfx_blit_alpha(gfx_surface_t *dst, const gfx_surface_t *src, int dst_x, int dst_y, uint8_t opacity)
+{
+    core.blit_alpha(dst, src, dst_x, dst_y, opacity);
 }
 void gfx_present(void) { core.present(); }
 gfx_surface_t *gfx_surface_create(uint32_t width, uint32_t height)
