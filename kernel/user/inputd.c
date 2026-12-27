@@ -54,7 +54,8 @@ void user_inputd(void)
     {
         if (cli_recovery_active())
         {
-            sys_sleep(10);
+            /* Poll input at ~60 Hz (4 ticks at 250 Hz) instead of 10 Hz. */
+        sys_sleep(4);
             continue;
         }
         if (gui_pid <= 0)
@@ -152,6 +153,7 @@ void user_inputd(void)
                     break;
             }
         }
-        sys_sleep(10);
+        /* Poll input at ~60 Hz (4 ticks at 250 Hz) instead of 10 Hz. */
+        sys_sleep(4);
     }
 }

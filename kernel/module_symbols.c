@@ -57,6 +57,7 @@ static const struct kernel_symbol builtin_symbols[] = {
     { "process_create_kernel", (uintptr_t)&process_create_kernel },
     { "get_ticks", (uintptr_t)&get_ticks },
     { "pit_init", (uintptr_t)&pit_init },
+    { "pit_get_frequency", (uintptr_t)&pit_get_frequency },
     { "fat16_ready", (uintptr_t)&fat16_ready },
     { "fat16_type", (uintptr_t)&fat16_type },
     { "fat16_ls", (uintptr_t)&fat16_ls },

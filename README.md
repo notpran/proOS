@@ -136,6 +136,7 @@ its text/recovery path.
 
 ## Documentation
 
+- [Developer wiki](docs/wiki.md) — PMD apps, graphics rendering, FAT image build, MANIFEST.INI
 - [Shell commands](docs/shell.md)
 - [GUI architecture](docs/gui-architecture.md)
 - [GUI input](docs/gui-input.md)

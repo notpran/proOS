@@ -47,34 +47,32 @@ static int string_equals(const char *left, const char *right)
     return left[index] == '\0' && right[index] == '\0';
 }
 
+/* Plain rule: any full path starting with '/' that names a file (no
+ * trailing '/') and has no '.' or '..' parts. This used to only allow
+ * /Users/ and /Temp/, so .md/.txt files on /Volumes/Disk0 never opened. */
 static int editor_path_allowed(void)
 {
-    static const char *const roots[] = { "/Users/", "/Temp/" };
-    for (uint32_t root = 0; root < sizeof(roots) / sizeof(roots[0]); ++root)
+    uint32_t length;
+    const char *segment = path;
+    const char *cursor;
+    if (path[0] != '/')
+        return 0;
+    length = string_length(path);
+    if (length < 2u || path[length - 1u] == '/')
+        return 0;
+    for (cursor = path; ; ++cursor)
     {
-        uint32_t length = string_length(roots[root]);
-        uint32_t index = 0;
-        while (index < length && path[index] == roots[root][index])
-            ++index;
-        if (index != length || path[index] == '\0')
-            continue;
-
-        const char *segment = path;
-        for (const char *cursor = path; ; ++cursor)
+        if (*cursor == '/' || *cursor == '\0')
         {
-            if (*cursor == '/' || *cursor == '\0')
-            {
-                uint32_t segment_length = (uint32_t)(cursor - segment);
-                if ((segment_length == 1u && segment[0] == '.') ||
-                    (segment_length == 2u && segment[0] == '.' && segment[1] == '.'))
-                    return 0;
-                if (*cursor == '\0')
-                    return 1;
-                segment = cursor + 1;
-            }
+            uint32_t segment_length = (uint32_t)(cursor - segment);
+            if ((segment_length == 1u && segment[0] == '.') ||
+                (segment_length == 2u && segment[0] == '.' && segment[1] == '.'))
+                return 0;
+            if (*cursor == '\0')
+                return 1;
+            segment = cursor + 1;
         }
     }
-    return 0;
 }
 
 static void write_text(const char *value)
@@ -683,7 +681,7 @@ static int read_path(void)
     uint32_t length = 0;
     struct pmd_key_event event;
     write_text("proOS Editor\n");
-    write_text("Open or create a file under /Users or /Temp: ");
+    write_text("Open or create a file, e.g. /Volumes/Disk0/README.MD: ");
     for (;;)
     {
         if (pmd_tty_read_wait(&event) < 0)
@@ -700,7 +698,7 @@ static int read_path(void)
             }
             if (!editor_path_allowed())
             {
-                write_text("Use a path under /Users/ or /Temp/.\nFile path: ");
+                write_text("Type a full path starting with /, e.g. /Volumes/Disk0/README.MD\nFile path: ");
                 length = 0;
                 path[0] = '\0';
                 continue;

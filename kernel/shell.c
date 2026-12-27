@@ -10,6 +10,7 @@
 #include "io.h"
 #include "proc.h"
 #include "fat16.h"
+#include "fatfs.h"
 #include "gfx.h"
 #include "klog.h"
 #include "module.h"
@@ -21,10 +22,17 @@
 #include "debug.h"
 #include "vbe.h"
 #include "volmgr.h"
+#include "blockdev.h"
 #include "net.h"
 #include "arp.h"
 #include "ipv4.h"
 #include "icmp.h"
+#include "udp.h"
+#include "tcp.h"
+#include "dns.h"
+#include "dhcp.h"
+#include "http.h"
+#include "paging.h"
 #include "pic.h"
 #include "security.h"
 #include "user/inputd.h"
@@ -1139,10 +1147,210 @@ static void print_size_line(const char *label, size_t bytes)
     vga_write_line(line);
 }
 
+static void about_cpuid(uint32_t leaf, uint32_t *eax, uint32_t *ebx,
+                        uint32_t *ecx, uint32_t *edx)
+{
+    __asm__ __volatile__("cpuid"
+                         : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx)
+                         : "a"(leaf));
+}
+
+static void about_get_cpu_name(char *out, size_t cap)
+{
+    uint32_t eax, ebx, ecx, edx;
+    if (!out || cap < 16)
+        return;
+
+    about_cpuid(0x80000000u, &eax, &ebx, &ecx, &edx);
+    if (eax >= 0x80000004u && cap >= 49)
+    {
+        uint32_t *dst = (uint32_t *)out;
+        for (uint32_t leaf = 0x80000002u; leaf <= 0x80000004u; ++leaf)
+        {
+            about_cpuid(leaf, &dst[0], &dst[1], &dst[2], &dst[3]);
+            dst += 4;
+        }
+        out[48] = '\0';
+        size_t start = 0;
+        while (out[start] == ' ')
+            ++start;
+        if (start > 0)
+        {
+            size_t i = 0;
+            while (out[start + i])
+            {
+                out[i] = out[start + i];
+                ++i;
+            }
+            out[i] = '\0';
+        }
+        return;
+    }
+
+    about_cpuid(0u, &eax, &ebx, &ecx, &edx);
+    uint32_t *dst = (uint32_t *)out;
+    dst[0] = ebx;
+    dst[1] = edx;
+    dst[2] = ecx;
+    out[12] = '\0';
+}
+
+static void about_print_row(const char *logo, const char *label, const char *value)
+{
+    vga_set_color(0xB, 0x0);
+    vga_write(logo);
+    vga_write("  ");
+    if (label && *label)
+    {
+        vga_set_color(0x3, 0x0);
+        vga_write(label);
+        vga_set_color(0x7, 0x0);
+        vga_write(": ");
+        vga_set_color(0xF, 0x0);
+        vga_write_line(value ? value : "-");
+    }
+    else if (value && *value)
+    {
+        vga_set_color(0xA, 0x0);
+        vga_write_line(value);
+    }
+    else
+    {
+        vga_write_char('\n');
+    }
+    vga_set_color(0x7, 0x0);
+}
+
+static void about_append_text(char *buf, size_t *pos, size_t cap, const char *src)
+{
+    while (src && *src && *pos + 1 < cap)
+        buf[(*pos)++] = *src++;
+    buf[*pos] = '\0';
+}
+
+static void about_append_u32(char *buf, size_t *pos, size_t cap, uint32_t value)
+{
+    char tmp[16];
+    write_u64(value, tmp);
+    about_append_text(buf, pos, cap, tmp);
+}
+
+static void command_about(void)
+{
+    static const char *const logo[] = {
+        "  ____  ____  ___  ___  ___ ",
+        " |  _ \\|  _ \\/ _ \\/ _ \\/ __|",
+        " | |_) | |_) | | | | | \\__ \\",
+        " |  __/|  _ <| |_| |_| |___/",
+        " |_|   |_| \\_\\___/\\___/____/",
+        "                            ",
+        "    [ Protected Mode OS ]   ",
+        "                            ",
+        "                            ",
+        "                            "
+    };
+
+    char cpu_name[64];
+    char line[96];
+    size_t pos;
+
+    about_get_cpu_name(cpu_name, sizeof(cpu_name));
+
+    uint32_t pit_hz = pit_get_frequency();
+    uint32_t uptime_sec = pit_hz ? ((uint32_t)get_ticks() / pit_hz) : (uint32_t)get_ticks();
+    uint32_t up_min = uptime_sec / 60u;
+    uint32_t up_sec = uptime_sec % 60u;
+
+    uint32_t used_kb = (uint32_t)(memory_used_bytes() / 1024u);
+    uint32_t total_kb = (uint32_t)(memory_total_bytes() / 1024u);
+    uint32_t free_kb = (uint32_t)(memory_free_bytes() / 1024u);
+
+    gfx_stats_t gfx;
+    gfx_get_stats(&gfx);
+
+    const struct block_device *devs[BLOCKDEV_MAX_DEVICES];
+    size_t dev_count = blockdev_enumerate(devs, BLOCKDEV_MAX_DEVICES);
+    uint32_t disk_kb = 0;
+    for (size_t i = 0; i < dev_count; ++i)
+    {
+        if (devs[i])
+        {
+            uint32_t blocks = (uint32_t)devs[i]->block_count;
+            uint32_t bsz = devs[i]->block_size ? devs[i]->block_size : 512u;
+            disk_kb += (blocks / 2u) * (bsz / 512u);
+        }
+    }
+
+    const module_handle_t *mods[32];
+    size_t mod_count = module_enumerate(mods, 32);
+
+    vga_write_char('\n');
+    about_print_row(logo[0], NULL, "root@proOS");
+    about_print_row(logo[1], NULL, "----------");
+
+    about_print_row(logo[2], "OS", "proOS v0.11 (graphics)");
+    about_print_row(logo[3], "Kernel", "proOS i686-elf monolithic/hybrid");
+
+    pos = 0;
+    about_append_u32(line, &pos, sizeof(line), up_min);
+    about_append_text(line, &pos, sizeof(line), "m ");
+    about_append_u32(line, &pos, sizeof(line), up_sec);
+    about_append_text(line, &pos, sizeof(line), "s (PIT ");
+    about_append_u32(line, &pos, sizeof(line), pit_hz);
+    about_append_text(line, &pos, sizeof(line), " Hz)");
+    about_print_row(logo[4], "Uptime", line);
+
+    about_print_row(logo[5], "CPU", cpu_name);
+
+    pos = 0;
+    about_append_u32(line, &pos, sizeof(line), used_kb);
+    about_append_text(line, &pos, sizeof(line), " KiB / ");
+    about_append_u32(line, &pos, sizeof(line), total_kb);
+    about_append_text(line, &pos, sizeof(line), " KiB (");
+    about_append_u32(line, &pos, sizeof(line), free_kb);
+    about_append_text(line, &pos, sizeof(line), " free)");
+    about_print_row(logo[6], "RAM", line);
+
+    pos = 0;
+    about_append_u32(line, &pos, sizeof(line), (uint32_t)volmgr_volume_count());
+    about_append_text(line, &pos, sizeof(line), " vol, ");
+    about_append_u32(line, &pos, sizeof(line), (uint32_t)dev_count);
+    about_append_text(line, &pos, sizeof(line), " blk (");
+    about_append_u32(line, &pos, sizeof(line), disk_kb);
+    about_append_text(line, &pos, sizeof(line), " KiB)");
+    about_append_text(line, &pos, sizeof(line),
+                      fat16_type() == FATFS_TYPE_FAT32 ? " FAT32" : " FAT16");
+    about_print_row(logo[7], "Disk", line);
+
+    pos = 0;
+    about_append_u32(line, &pos, sizeof(line), gfx.width);
+    about_append_text(line, &pos, sizeof(line), "x");
+    about_append_u32(line, &pos, sizeof(line), gfx.height);
+    about_append_text(line, &pos, sizeof(line), " ");
+    about_append_text(line, &pos, sizeof(line), gfx_backend_name());
+    if (gfx.double_buffered)
+        about_append_text(line, &pos, sizeof(line), " (2xbuf)");
+    about_append_text(line, &pos, sizeof(line), " ");
+    about_append_u32(line, &pos, sizeof(line), gfx.actual_fps);
+    about_append_text(line, &pos, sizeof(line), "/");
+    about_append_u32(line, &pos, sizeof(line), gfx.target_fps);
+    about_append_text(line, &pos, sizeof(line), " FPS");
+    about_print_row(logo[8], "Display", line);
+
+    pos = 0;
+    about_append_u32(line, &pos, sizeof(line), (uint32_t)process_count());
+    about_append_text(line, &pos, sizeof(line), " procs, ");
+    about_append_u32(line, &pos, sizeof(line), (uint32_t)mod_count);
+    about_append_text(line, &pos, sizeof(line), " kmd, PMD/ELF32");
+    about_print_row(logo[9], "Runtime", line);
+    vga_write_char('\n');
+}
+
 static void command_help(void)
 {
     vga_write_line("Available commands:");
     vga_write_line("  help   - show this help");
+    vga_write_line("  about  - system overview (fastfetch-style)");
     vga_write_line("  clear  - clear the screen");
     vga_write_line("  echo   - echo text or redirect");
     vga_write_line("  mem    - memory + uptime info");
@@ -2623,6 +2831,10 @@ static void command_net_help(void)
     vga_write_line("  net arp <ipv4>  - resolve/display ARP entry");
     vga_write_line("  net ping <ipv4> - send ICMP echo request");
     vga_write_line("  net ip [ipv4]   - show or set local IPv4");
+    vga_write_line("  net dhcp        - DHCP lease (UDP broadcast)");
+    vga_write_line("  net dns <host>  - resolve hostname (DNS cache)");
+    vga_write_line("  net http <url>  - HTTP/1.0 GET over TCP (HTTP cache)");
+    vga_write_line("  net cache [clear] - show/clear ARP+DNS+HTTP caches");
 }
 
 static void command_net_list(void)
@@ -3127,6 +3339,235 @@ static void command_net_ping(const char *args)
     shell_recover_input();
 }
 
+static void command_net_dhcp(void)
+{
+    struct net_device *dev = shell_default_net_device();
+    if (!dev)
+    {
+        vga_write_line("net: no interfaces registered");
+        shell_recover_input();
+        return;
+    }
+    vga_write_line("net: DHCP discover...");
+    if (dhcp_discover(dev, 3u * 250u * 3u) < 0)
+    {
+        vga_write_line("net: DHCP failed (no lease)");
+        shell_recover_input();
+        return;
+    }
+    uint8_t ip[4];
+    uint8_t gw[4];
+    uint8_t dns[4];
+    ipv4_get_address(ip);
+    ipv4_get_gateway(gw);
+    dns_get_server(dns);
+    char ip_text[32];
+    char gw_text[32];
+    char dns_text[32];
+    format_ipv4_address(ip, ip_text, sizeof(ip_text));
+    format_ipv4_address(gw, gw_text, sizeof(gw_text));
+    format_ipv4_address(dns, dns_text, sizeof(dns_text));
+    vga_write("net: leased ");
+    vga_write(ip_text);
+    vga_write(" gw=");
+    vga_write(gw_text);
+    vga_write(" dns=");
+    vga_write_line(dns_text);
+    shell_recover_input();
+}
+
+static void command_net_dns(const char *args)
+{
+    struct net_device *dev = shell_default_net_device();
+    if (!dev)
+    {
+        vga_write_line("net: no interfaces registered");
+        shell_recover_input();
+        return;
+    }
+    const char *token = skip_spaces(args ? args : "");
+    if (*token == '\0')
+    {
+        vga_write_line("Usage: net dns <host>");
+        shell_recover_input();
+        return;
+    }
+    char host[64];
+    size_t idx = 0;
+    while (token[idx] && token[idx] != ' ' && idx + 1 < sizeof(host))
+    {
+        host[idx] = token[idx];
+        ++idx;
+    }
+    if (token[idx] != '\0' && token[idx] != ' ')
+    {
+        vga_write_line("net: hostname too long");
+        shell_recover_input();
+        return;
+    }
+    host[idx] = '\0';
+    if (*skip_spaces(token + idx))
+    {
+        vga_write_line("Usage: net dns <host>");
+        shell_recover_input();
+        return;
+    }
+    uint8_t ip[4];
+    int from_cache = 0;
+    if (dns_resolve_ex(dev, host, ip, 3u * 250u * 3u, &from_cache) < 0)
+    {
+        vga_write_line("net: DNS resolution failed");
+        shell_recover_input();
+        return;
+    }
+    char ip_text[32];
+    format_ipv4_address(ip, ip_text, sizeof(ip_text));
+    vga_write("net: ");
+    vga_write(host);
+    vga_write(" -> ");
+    vga_write(ip_text);
+    vga_write_line(from_cache ? " (DNS cache)" : "");
+    shell_recover_input();
+}
+
+static void command_net_http(const char *args)
+{
+    struct net_device *dev = shell_default_net_device();
+    if (!dev)
+    {
+        vga_write_line("net: no interfaces registered");
+        shell_recover_input();
+        return;
+    }
+    const char *token = skip_spaces(args ? args : "");
+    if (*token == '\0')
+    {
+        vga_write_line("Usage: net http <url>");
+        shell_recover_input();
+        return;
+    }
+    char url[128];
+    size_t idx = 0;
+    while (token[idx] && token[idx] != ' ' && idx + 1 < sizeof(url))
+    {
+        url[idx] = token[idx];
+        ++idx;
+    }
+    if (token[idx] != '\0' && token[idx] != ' ')
+    {
+        vga_write_line("net: URL too long");
+        shell_recover_input();
+        return;
+    }
+    url[idx] = '\0';
+    if (*skip_spaces(token + idx))
+    {
+        vga_write_line("Usage: net http <url>");
+        shell_recover_input();
+        return;
+    }
+
+    /* Page-backed response buffer: 3 pages (12288 bytes). */
+    uint8_t *body = (uint8_t *)paging_alloc_pages(3);
+    if (!body)
+    {
+        vga_write_line("net: out of memory for response");
+        shell_recover_input();
+        return;
+    }
+
+    size_t body_len = 0;
+    int status = 0;
+    int from_cache = 0;
+    size_t pages_before = paging_pages_in_use();
+    int rc = http_get(dev, url, body, 3u * PAGING_PAGE_SIZE, &body_len, &status, 1, &from_cache);
+    if (rc < 0)
+    {
+        char err_buf[32];
+        write_u64((uint64_t)(uint32_t)(-rc), err_buf);
+        vga_write("net: http failed (code ");
+        vga_write(err_buf);
+        vga_write_line(")");
+        paging_free_pages(body, 3);
+        shell_recover_input();
+        return;
+    }
+
+    char status_buf[32];
+    char len_buf[32];
+    write_u64((uint64_t)status, status_buf);
+    write_u64((uint64_t)body_len, len_buf);
+    vga_write("net: HTTP ");
+    vga_write(status_buf);
+    vga_write(" ");
+    vga_write(len_buf);
+    vga_write_line(from_cache ? " bytes (HTTP cache)" : " bytes");
+
+    char pages_buf[32];
+    write_u64((uint64_t)paging_pages_in_use(), pages_buf);
+    (void)pages_before;
+    vga_write("net: paging pages in use: ");
+    vga_write_line(pages_buf);
+
+    /* Print body line by line. */
+    size_t pos = 0;
+    while (pos < body_len)
+    {
+        /* collect one line */
+        char line[160];
+        size_t li = 0;
+        while (pos < body_len && body[pos] != '\n' && li + 1 < sizeof(line))
+        {
+            char c = (char)body[pos++];
+            if (c != '\r')
+                line[li++] = c;
+        }
+        while (pos < body_len && body[pos] != '\n')
+            ++pos;
+        if (pos < body_len && body[pos] == '\n')
+            ++pos;
+        line[li] = '\0';
+        vga_write_line(line);
+    }
+
+    paging_free_pages(body, 3);
+    shell_recover_input();
+}
+
+static void command_net_cache(const char *args)
+{
+    const char *token = skip_spaces(args ? args : "");
+    if (*token && shell_str_equals(token, "clear"))
+    {
+        arp_cache_clear();
+        dns_cache_clear();
+        http_cache_clear();
+        vga_write_line("net: ARP/DNS/HTTP caches cleared");
+        return;
+    }
+    if (*token)
+    {
+        vga_write_line("Usage: net cache [clear]");
+        return;
+    }
+    char arp_buf[32];
+    char dns_buf[32];
+    char http_buf[32];
+    char pages_buf[32];
+    write_u64((uint64_t)arp_cache_count(), arp_buf);
+    write_u64((uint64_t)dns_cache_count(), dns_buf);
+    write_u64((uint64_t)http_cache_count(), http_buf);
+    write_u64((uint64_t)paging_pages_in_use(), pages_buf);
+    vga_write("net: cache ARP=");
+    vga_write(arp_buf);
+    vga_write(" DNS=");
+    vga_write(dns_buf);
+    vga_write(" HTTP=");
+    vga_write(http_buf);
+    vga_write(" pagingPages=");
+    vga_write_line(pages_buf);
+}
+
 static void command_net_ip(const char *args)
 {
     uint8_t current[4];
@@ -3261,6 +3702,27 @@ static void command_net(const char *args)
     else if (shell_str_equals(token, "ip"))
     {
         command_net_ip(rest);
+    }
+    else if (shell_str_equals(token, "dhcp"))
+    {
+        if (*rest)
+        {
+            vga_write_line("Usage: net dhcp");
+            return;
+        }
+        command_net_dhcp();
+    }
+    else if (shell_str_equals(token, "dns"))
+    {
+        command_net_dns(rest);
+    }
+    else if (shell_str_equals(token, "http"))
+    {
+        command_net_http(rest);
+    }
+    else if (shell_str_equals(token, "cache"))
+    {
+        command_net_cache(rest);
     }
     else
     {
@@ -3482,12 +3944,75 @@ static void command_gui(const char *args)
         vga_write(" bpp=");
         write_u64(framebuffer->bpp, value);
         vga_write_line(value);
+        gfx_stats_t stats;
+        gfx_get_stats(&stats);
+        vga_write("GUI backend: ");
+        vga_write(gfx_backend_name());
+        vga_write(" double_buf=");
+        vga_write(stats.double_buffered ? "yes" : "no");
+        vga_write(" region=");
+        vga_write((stats.capabilities & GFX_BACKEND_CAP_REGION_PRESENT) ? "yes" : "no");
+        vga_write(" virgl=");
+        vga_write_line((stats.capabilities & GFX_BACKEND_CAP_VIRGL) ? "yes" : "no");
+        vga_write("GUI fps: actual=");
+        write_u64(stats.actual_fps, value);
+        vga_write(value);
+        vga_write(" target=");
+        write_u64(stats.target_fps, value);
+        vga_write(value);
+        vga_write(" pit_hz=");
+        write_u64(pit_get_frequency(), value);
+        vga_write(value);
+        vga_write(" dropped=");
+        write_u64(stats.dropped_frames, value);
+        vga_write(value);
+        vga_write(" frame_ticks=");
+        write_u64(stats.last_frame_ticks, value);
+        vga_write_line(value);
+        vga_write("GUI presents: total=");
+        write_u64(stats.present_count, value);
+        vga_write(value);
+        vga_write(" region=");
+        write_u64(stats.region_present_count, value);
+        vga_write(value);
+        vga_write(" full=");
+        write_u64(stats.full_present_count, value);
+        vga_write(value);
+        vga_write(" fallback=");
+        write_u64(stats.fallback_present_count, value);
+        vga_write_line(value);
+        vga_write("RAM heap: used=");
+        write_u64(memory_used_bytes(), value);
+        vga_write(value);
+        vga_write(" free=");
+        write_u64(memory_free_bytes(), value);
+        vga_write(value);
+        vga_write(" total=");
+        write_u64(memory_total_bytes(), value);
+        vga_write_line(value);
         gui_compositor_get_cursor(&cursor_x, &cursor_y);
         vga_write("GUI cursor: ");
         write_u64((uint64_t)cursor_x, value);
         vga_write(value);
         vga_write(",");
         write_u64((uint64_t)cursor_y, value);
+        vga_write_line(value);
+        return;
+    }
+
+    if (shell_str_starts_with(command, "fps "))
+    {
+        const char *number = skip_spaces(command + 4);
+        int fps = 0;
+        char value[24];
+        if (!parse_positive_int(number, &fps) || fps < 1 || fps > 120)
+        {
+            vga_write_line("Usage: gui fps <1-120>");
+            return;
+        }
+        gfx_set_target_fps((uint32_t)fps);
+        vga_write("GUI target FPS set to ");
+        write_u64(gfx_target_fps(), value);
         vga_write_line(value);
         return;
     }
@@ -4220,6 +4745,10 @@ static void shell_execute(char *line)
     if (shell_str_equals(cursor, "help"))
     {
         command_help();
+    }
+    else if (shell_str_equals(cursor, "about") || shell_str_equals(cursor, "fastfetch"))
+    {
+        command_about();
     }
     else if (shell_str_equals(cursor, "clear"))
     {

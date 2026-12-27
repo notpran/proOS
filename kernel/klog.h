@@ -6,6 +6,10 @@
 
 #include "config.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum klog_level
 {
     KLOG_DEBUG = 0,
@@ -47,5 +51,9 @@ void klog_refresh_proc_sink(void);
 #define klog_info(msg)  klog_emit_tagged(KLOG_DEFAULT_TAG, KLOG_INFO, msg)
 #define klog_warn(msg)  klog_emit_tagged(KLOG_DEFAULT_TAG, KLOG_WARN, msg)
 #define klog_error(msg) klog_emit_tagged(KLOG_DEFAULT_TAG, KLOG_ERROR, msg)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

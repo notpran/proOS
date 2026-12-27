@@ -30,8 +30,10 @@ int gui_desktop_show(void)
 {
     if (gui_desktop_init() < 0)
         return -1;
-    /* Always redraw so the mouse cursor moves on screen every frame. */
-    gui_compositor_render();
+    /* Redraw only when content changed, the cursor moved, or the clock
+     * ticked. Saves massive Virtio-GPU/VBE bandwidth and removes flicker. */
+    if (gui_compositor_needs_redraw())
+        gui_compositor_render();
     return 0;
 }
 

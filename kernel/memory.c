@@ -2,59 +2,117 @@
 
 #include <stdint.h>
 
+/* The machine has 16 MiB of RAM (QEMU runs with -m 16). Addresses
+ * 0x00000000-0x00300000 are the BIOS/low area, kernel image (loaded at
+ * 0x100000), early stacks and the FAT16 image copy at 0x280000, so the
+ * heap gets what is left: 0x300000-0x1000000 = 13 MiB. The old size was
+ * 16 MiB, which ran the heap to 0x1300000 -- 3 MiB past the end of
+ * physical RAM, where a big allocation would silently corrupt nothing
+ * real (the bump allocator would hand out addresses that do not exist).
+ * To use more RAM later, detect it from the BIOS memory map in stage 2
+ * and pass the size in boot_info instead of hard-coding this. */
 #define HEAP_START_ADDR ((uint8_t *)0x00300000)
-#define HEAP_SIZE_BYTES (0x01000000)
+#define HEAP_SIZE_BYTES (0x00D00000)
+#define HEAP_ALIGN      16u
+#define HEAP_MIN_SPLIT  (sizeof(struct free_block) + HEAP_ALIGN)
 
 static uint8_t *heap_ptr = HEAP_START_ADDR;
 static uint8_t *const heap_end = HEAP_START_ADDR + HEAP_SIZE_BYTES;
 
 struct free_block
 {
-    size_t size;
+    size_t size; /* usable payload bytes following this header */
     struct free_block *next;
 };
 
 static struct free_block *free_list;
+static size_t free_list_payload_bytes;
+static size_t live_used_bytes;
+
+static inline uint32_t mem_irq_save(void)
+{
+    uint32_t flags;
+    __asm__ __volatile__("pushfl; popl %0; cli" : "=r"(flags) :: "memory");
+    return flags;
+}
+
+static inline void mem_irq_restore(uint32_t flags)
+{
+    __asm__ __volatile__("pushl %0; popfl" :: "r"(flags) : "memory", "cc");
+}
 
 static size_t align_up(size_t value, size_t alignment)
 {
-    size_t mask = alignment - 1;
+    size_t mask = alignment - 1u;
     return (value + mask) & ~mask;
 }
 
 void memory_init(void)
 {
+    uint32_t flags = mem_irq_save();
     heap_ptr = HEAP_START_ADDR;
     free_list = NULL;
+    free_list_payload_bytes = 0;
+    live_used_bytes = 0;
+    mem_irq_restore(flags);
 }
 
 void *kalloc(size_t size)
 {
     struct free_block **link;
     struct free_block *block;
+    uint32_t flags;
+
     if (size == 0)
         return NULL;
 
-    size = align_up(size, 16);
+    if (size > HEAP_SIZE_BYTES - sizeof(struct free_block) - HEAP_ALIGN)
+        return NULL;
+    size = align_up(size, HEAP_ALIGN);
+
+    flags = mem_irq_save();
     link = &free_list;
     while (*link)
     {
         if ((*link)->size >= size)
         {
             block = *link;
-            *link = block->next;
+            if (block->size >= size + HEAP_MIN_SPLIT)
+            {
+                struct free_block *remainder =
+                    (struct free_block *)((uint8_t *)block + sizeof(*block) + size);
+                remainder->size = block->size - size - sizeof(*block);
+                remainder->next = block->next;
+                block->size = size;
+                *link = remainder;
+                free_list_payload_bytes -= (size + sizeof(*block));
+            }
+            else
+            {
+                *link = block->next;
+                free_list_payload_bytes -= block->size;
+            }
+            live_used_bytes += block->size;
+            mem_irq_restore(flags);
             return (uint8_t *)block + sizeof(*block);
         }
         link = &(*link)->next;
     }
-    size += sizeof(struct free_block);
-    if (heap_ptr + size > heap_end)
-        return NULL;
 
-    void *result = heap_ptr + sizeof(struct free_block);
-    ((struct free_block *)heap_ptr)->size = size - sizeof(struct free_block);
-    heap_ptr += size;
-    return result;
+    size_t total = size + sizeof(struct free_block);
+    if ((size_t)(heap_end - heap_ptr) < total)
+    {
+        mem_irq_restore(flags);
+        return NULL;
+    }
+
+    block = (struct free_block *)heap_ptr;
+    block->size = size;
+    block->next = NULL;
+    heap_ptr += total;
+    live_used_bytes += block->size;
+    mem_irq_restore(flags);
+    return (uint8_t *)block + sizeof(*block);
 }
 
 void *kalloc_zero(size_t size)
@@ -89,13 +147,55 @@ void *kalloc_aligned(size_t size, size_t alignment)
 void kfree(void *ptr)
 {
     struct free_block *block;
+    struct free_block **link;
+    struct free_block *prev = NULL;
+    uint32_t flags;
+
     if (!ptr)
         return;
     if ((uint8_t *)ptr < HEAP_START_ADDR + sizeof(struct free_block) || (uint8_t *)ptr >= heap_ptr)
         return;
+
     block = (struct free_block *)((uint8_t *)ptr - sizeof(*block));
-    block->next = free_list;
-    free_list = block;
+    if (block->size == 0 || (uint8_t *)block + sizeof(*block) + block->size > heap_ptr)
+        return;
+
+    flags = mem_irq_save();
+    if (live_used_bytes >= block->size)
+        live_used_bytes -= block->size;
+    else
+        live_used_bytes = 0;
+    free_list_payload_bytes += block->size;
+
+    /* Insert sorted by address so adjacent blocks coalesce in O(1). */
+    link = &free_list;
+    while (*link && *link < block)
+    {
+        prev = *link;
+        link = &(*link)->next;
+    }
+
+    block->next = *link;
+    *link = block;
+
+    /* Coalesce with next block. */
+    if (block->next &&
+        (uint8_t *)block + sizeof(*block) + block->size == (uint8_t *)block->next)
+    {
+        block->size += sizeof(*block) + block->next->size;
+        free_list_payload_bytes += sizeof(*block);
+        block->next = block->next->next;
+    }
+
+    /* Coalesce with previous block. */
+    if (prev && (uint8_t *)prev + sizeof(*prev) + prev->size == (uint8_t *)block)
+    {
+        prev->size += sizeof(*prev) + block->size;
+        free_list_payload_bytes += sizeof(*prev);
+        prev->next = block->next;
+    }
+
+    mem_irq_restore(flags);
 }
 
 void kfree_aligned(void *ptr)
@@ -111,15 +211,19 @@ size_t memory_total_bytes(void)
 
 size_t memory_used_bytes(void)
 {
-    return (size_t)(heap_ptr - HEAP_START_ADDR);
+    uint32_t flags = mem_irq_save();
+    size_t used = live_used_bytes;
+    mem_irq_restore(flags);
+    return used;
 }
 
 size_t memory_free_bytes(void)
 {
-    size_t used = memory_used_bytes();
-    if (used >= HEAP_SIZE_BYTES)
-        return 0;
-    return HEAP_SIZE_BYTES - used;
+    uint32_t flags = mem_irq_save();
+    size_t bump_free = (size_t)(heap_end - heap_ptr);
+    size_t total_free = bump_free + free_list_payload_bytes;
+    mem_irq_restore(flags);
+    return total_free;
 }
 
 uintptr_t memory_heap_base(void)

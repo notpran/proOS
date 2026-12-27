@@ -513,19 +513,25 @@ static void build_image(void)
     {
         static const char bundle_name[11] = {'E','D','I','T','O','R',' ',' ','P','M','D'};
         static const char bin_name[11] = {'B','I','N',' ',' ',' ',' ',' ',' ',' ',' '};
+        static const char assets_name[11] = {'A','S','S','E','T','S',' ',' ',' ',' ',' '};
         static const char manifest_name[11] = {'M','A','N','I','F','E','S','T','I','N','I'};
         static const char editor_elf_name[11] = {'E','D','I','T','O','R',' ',' ','E','L','F'};
+        static const char icon_name[11] = {'I','C','O','N',' ',' ',' ',' ','B','M','P'};
         static const char manifest_text[] =
             "format=1\n"
             "id=editor\n"
             "name=Editor\n"
             "version=0.1.0\n"
-            "entry=BIN/EDITOR.ELF\n";
+            "entry=BIN/EDITOR.ELF\n"
+            "icon=ASSETS/ICON.BMP\n";
         uint16_t bundle = make_subdir(0, bundle_name);
         uint16_t bin_dir = bundle ? make_subdir(bundle, bin_name) : 0;
+        uint16_t assets_dir = bundle ? make_subdir(bundle, assets_name) : 0;
 
         uint32_t editor_size = 0;
         uint8_t *editor_data = load_file("build/editor.pmd", &editor_size);
+        uint32_t icon_size = 0;
+        uint8_t *icon_data = load_file("assets/editor-icon.bmp", &icon_size);
 
         if (bundle)
             append_file_in_dir(bundle, manifest_name,
@@ -533,8 +539,10 @@ static void build_image(void)
                                (uint32_t)strlen(manifest_text));
         if (bin_dir && editor_data && editor_size > 0)
             append_file_in_dir(bin_dir, editor_elf_name, editor_data, editor_size);
-        if (editor_data)
-            free(editor_data);
+        if (assets_dir && icon_data && icon_size > 0)
+            append_file_in_dir(assets_dir, icon_name, icon_data, icon_size);
+        free(editor_data);
+        free(icon_data);
         printf("[fat16_image] embedded EDITOR.PMD bundle (install: pkg install /Volumes/Disk0/EDITOR.PMD)\n");
     }
 
@@ -542,19 +550,25 @@ static void build_image(void)
     {
         static const char bundle_name[11] = {'T','E','R','M','I','N','A','L','P','M','D'};
         static const char bin_name[11] = {'B','I','N',' ',' ',' ',' ',' ',' ',' ',' '};
+        static const char assets_name[11] = {'A','S','S','E','T','S',' ',' ',' ',' ',' '};
         static const char manifest_name[11] = {'M','A','N','I','F','E','S','T','I','N','I'};
         static const char terminal_elf_name[11] = {'T','E','R','M','I','N','A','L','E','L','F'};
+        static const char icon_name[11] = {'I','C','O','N',' ',' ',' ',' ','B','M','P'};
         static const char manifest_text[] =
             "format=1\n"
             "id=terminal\n"
             "name=Terminal\n"
             "version=0.1.0\n"
-            "entry=BIN/TERMINAL.ELF\n";
+            "entry=BIN/TERMINAL.ELF\n"
+            "icon=ASSETS/ICON.BMP\n";
         uint16_t bundle = make_subdir(0, bundle_name);
         uint16_t bin_dir = bundle ? make_subdir(bundle, bin_name) : 0;
+        uint16_t assets_dir = bundle ? make_subdir(bundle, assets_name) : 0;
 
         uint32_t terminal_size = 0;
         uint8_t *terminal_data = load_file("build/terminal.pmd", &terminal_size);
+        uint32_t icon_size = 0;
+        uint8_t *icon_data = load_file("assets/terminal-icon.bmp", &icon_size);
 
         if (bundle)
             append_file_in_dir(bundle, manifest_name,
@@ -562,9 +576,129 @@ static void build_image(void)
                                (uint32_t)strlen(manifest_text));
         if (bin_dir && terminal_data && terminal_size > 0)
             append_file_in_dir(bin_dir, terminal_elf_name, terminal_data, terminal_size);
-        if (terminal_data)
-            free(terminal_data);
+        if (assets_dir && icon_data && icon_size > 0)
+            append_file_in_dir(assets_dir, icon_name, icon_data, icon_size);
+        free(terminal_data);
+        free(icon_data);
         printf("[fat16_image] embedded TERMINAL.PMD bundle (install: pkg install /Volumes/Disk0/TERMINAL.PMD)\n");
+    }
+
+    /* FILES.PMD bundle (Yazi-style TUI file manager). */
+    {
+        static const char bundle_name[11] = {'F','I','L','E','S',' ',' ',' ','P','M','D'};
+        static const char bin_name[11] = {'B','I','N',' ',' ',' ',' ',' ',' ',' ',' '};
+        static const char assets_name[11] = {'A','S','S','E','T','S',' ',' ',' ',' ',' '};
+        static const char manifest_name[11] = {'M','A','N','I','F','E','S','T','I','N','I'};
+        static const char files_elf_name[11] = {'F','I','L','E','S',' ',' ',' ','E','L','F'};
+        static const char icon_name[11] = {'I','C','O','N',' ',' ',' ',' ','B','M','P'};
+        static const char manifest_text[] =
+            "format=1\n"
+            "id=files\n"
+            "name=Files\n"
+            "version=0.1.0\n"
+            "entry=BIN/FILES.ELF\n"
+            "icon=ASSETS/ICON.BMP\n";
+        uint16_t bundle = make_subdir(0, bundle_name);
+        uint16_t bin_dir = bundle ? make_subdir(bundle, bin_name) : 0;
+        uint16_t assets_dir = bundle ? make_subdir(bundle, assets_name) : 0;
+
+        uint32_t files_size = 0;
+        uint8_t *files_data = load_file("build/files.pmd", &files_size);
+        uint32_t icon_size = 0;
+        uint8_t *icon_data = load_file("assets/files-icon.bmp", &icon_size);
+
+        if (bundle)
+            append_file_in_dir(bundle, manifest_name,
+                               (const uint8_t *)manifest_text,
+                               (uint32_t)strlen(manifest_text));
+        if (bin_dir && files_data && files_size > 0)
+            append_file_in_dir(bin_dir, files_elf_name, files_data, files_size);
+        if (assets_dir && icon_data && icon_size > 0)
+            append_file_in_dir(assets_dir, icon_name, icon_data, icon_size);
+        free(files_data);
+        free(icon_data);
+        printf("[fat16_image] embedded FILES.PMD bundle (install: pkg install /Volumes/Disk0/FILES.PMD)\n");
+    }
+
+    /* BROWSER.PMD bundle (Lynx/w3m-style TUI browser). */
+    {
+        static const char bundle_name[11] = {'B','R','O','W','S','E','R',' ','P','M','D'};
+        static const char bin_name[11] = {'B','I','N',' ',' ',' ',' ',' ',' ',' ',' '};
+        static const char assets_name[11] = {'A','S','S','E','T','S',' ',' ',' ',' ',' '};
+        static const char manifest_name[11] = {'M','A','N','I','F','E','S','T','I','N','I'};
+        static const char browser_elf_name[11] = {'B','R','O','W','S','E','R',' ','E','L','F'};
+        static const char icon_name[11] = {'I','C','O','N',' ',' ',' ',' ','B','M','P'};
+        static const char manifest_text[] =
+            "format=1\n"
+            "id=browser\n"
+            "name=Browser\n"
+            "version=0.1.0\n"
+            "entry=BIN/BROWSER.ELF\n"
+            "icon=ASSETS/ICON.BMP\n";
+        uint16_t bundle = make_subdir(0, bundle_name);
+        uint16_t bin_dir = bundle ? make_subdir(bundle, bin_name) : 0;
+        uint16_t assets_dir = bundle ? make_subdir(bundle, assets_name) : 0;
+
+        uint32_t browser_size = 0;
+        uint8_t *browser_data = load_file("build/browser.pmd", &browser_size);
+        uint32_t icon_size = 0;
+        uint8_t *icon_data = load_file("assets/browser-icon.bmp", &icon_size);
+
+        if (bundle)
+            append_file_in_dir(bundle, manifest_name,
+                               (const uint8_t *)manifest_text,
+                               (uint32_t)strlen(manifest_text));
+        if (bin_dir && browser_data && browser_size > 0)
+            append_file_in_dir(bin_dir, browser_elf_name, browser_data, browser_size);
+        if (assets_dir && icon_data && icon_size > 0)
+            append_file_in_dir(assets_dir, icon_name, icon_data, icon_size);
+        free(browser_data);
+        free(icon_data);
+        printf("[fat16_image] embedded BROWSER.PMD bundle (install: pkg install /Volumes/Disk0/BROWSER.PMD)\n");
+    }
+
+    /* CUSTOM.PMD bundle: embeds build/custom.pmd (`make app`) when present,
+     * so a locally built C/C++/asm app can be run in-guest. */
+    {
+        uint32_t custom_size = 0;
+        uint8_t *custom_data = load_file("build/custom.pmd", &custom_size);
+        if (custom_data && custom_size > 0)
+        {
+            static const char bundle_name[11] = {'C','U','S','T','O','M',' ',' ','P','M','D'};
+            static const char bin_name[11] = {'B','I','N',' ',' ',' ',' ',' ',' ',' ',' '};
+            static const char manifest_name[11] = {'M','A','N','I','F','E','S','T','I','N','I'};
+            static const char custom_elf_name[11] = {'C','U','S','T','O','M',' ','E','L','F'};
+            static const char manifest_text[] =
+                "format=1\n"
+                "id=custom\n"
+                "name=Custom\n"
+                "version=0.1.0\n"
+                "entry=BIN/CUSTOM.ELF\n";
+            uint16_t bundle = make_subdir(0, bundle_name);
+            uint16_t bin_dir = bundle ? make_subdir(bundle, bin_name) : 0;
+
+            if (bundle)
+                append_file_in_dir(bundle, manifest_name,
+                                   (const uint8_t *)manifest_text,
+                                   (uint32_t)strlen(manifest_text));
+            if (bin_dir)
+                append_file_in_dir(bin_dir, custom_elf_name, custom_data, custom_size);
+            printf("[fat16_image] embedded CUSTOM.PMD bundle from build/custom.pmd\n");
+        }
+        free(custom_data);
+    }
+
+    /* Sample HTML page for BROWSER.PMD (file:///Volumes/Disk0/HOME.HTM). */
+    {
+        static const char home_name[11] = {'H','O','M','E',' ',' ',' ',' ','H','T','M'};
+        static const char home_html[] =
+            "<title>proOS Local Home</title>"
+            "<h1>proOS Local Portal</h1>"
+            "<p>Loaded directly from FAT16 via file://</p>"
+            "<li><a href=\"about:proos\">Browser Home</a></li>"
+            "<li><a href=\"about:sys\">System Info</a></li>"
+            "<li><a href=\"file:///Volumes/Disk0/README.TXT\">README.TXT</a></li>";
+        append_file(home_name, (const uint8_t *)home_html, (uint32_t)strlen(home_html));
     }
 
     if (pmd_data != test_pmd)

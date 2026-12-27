@@ -61,6 +61,7 @@ void gui_window_hide(gui_window_t *window);
 void gui_window_move(gui_window_t *window, int x, int y);
 void gui_window_resize(gui_window_t *window, uint32_t width, uint32_t height);
 void gui_window_set_title(gui_window_t *window, const char *title);
+void gui_window_set_opacity(gui_window_t *window, uint8_t opacity);
 void gui_window_focus(gui_window_t *window);
 void gui_window_minimize(gui_window_t *window);
 void gui_window_restore(gui_window_t *window);

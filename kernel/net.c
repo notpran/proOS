@@ -4,6 +4,9 @@
 #include "klog.h"
 #include "string.h"
 #include "net_socket.h"
+#include "proc.h"
+#include "tcp.h"
+#include "udp.h"
 
 #define MAX_NET_DEVICES 4
 
@@ -16,6 +19,8 @@ int net_init(void)
     for (size_t i = 0; i < MAX_NET_DEVICES; ++i)
         g_devices[i] = NULL;
     net_socket_system_init();
+    udp_init();
+    tcp_init();
     klog_info("net: stack initialized");
     return 0;
 }
@@ -66,6 +71,12 @@ int net_poll_devices(void)
 size_t net_device_count(void)
 {
     return g_device_count;
+}
+
+void net_wait_tick(void)
+{
+    __asm__ __volatile__("sti" ::: "memory");
+    process_sleep(1);
 }
 
 struct net_device *net_get_device(size_t index)

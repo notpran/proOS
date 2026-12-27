@@ -103,11 +103,39 @@ static void arp_cache_store(struct net_device *dev, const uint8_t ipv4[4], const
     dest->updated = get_ticks();
 }
 
+/* Entries are refreshed on every sighting and expire after 120 s
+ * (PIT runs at 250 Hz) so a stale gateway MAC cannot pin traffic. */
+#define ARP_CACHE_TTL_TICKS (120u * 250u)
+
+void arp_cache_clear(void)
+{
+    for (size_t i = 0; i < ARP_CACHE_CAPACITY; ++i)
+        g_cache[i].dev = NULL;
+}
+
+size_t arp_cache_count(void)
+{
+    size_t count = 0;
+    uint64_t now = get_ticks();
+    for (size_t i = 0; i < ARP_CACHE_CAPACITY; ++i)
+    {
+        if (g_cache[i].dev && now - g_cache[i].updated <= ARP_CACHE_TTL_TICKS)
+            ++count;
+    }
+    return count;
+}
+
+void arp_cache_update(struct net_device *dev, const uint8_t ipv4[4], const uint8_t mac[6])
+{
+    arp_cache_store(dev, ipv4, mac);
+}
+
 int arp_cache_lookup(struct net_device *dev, const uint8_t ipv4[4], uint8_t mac_out[6])
 {
     if (!dev || !ipv4 || !mac_out)
         return 0;
 
+    uint64_t now = get_ticks();
     for (size_t i = 0; i < ARP_CACHE_CAPACITY; ++i)
     {
         struct arp_cache_entry *entry = &g_cache[i];
@@ -115,6 +143,11 @@ int arp_cache_lookup(struct net_device *dev, const uint8_t ipv4[4], uint8_t mac_
             continue;
         if (entry->dev == dev && ipv4_equal(entry->ipv4, ipv4))
         {
+            if (now - entry->updated > ARP_CACHE_TTL_TICKS)
+            {
+                entry->dev = NULL;
+                return 0;
+            }
             memcpy(mac_out, entry->mac, sizeof(entry->mac));
             return 1;
         }

@@ -15,11 +15,19 @@ This document captures the networking work that landed in the v0.8 beta 1-3 mile
 2. `ethernet_process_frame()` inspects the ethertype and dispatches to:
    - `arp_receive()` for address resolution traffic.
    - `ipv4_receive()` for layer 3 payloads.
-3. IPv4 currently understands ICMP (type 1) and forwards packets to `icmp_receive()`.
+3. IPv4 understands ICMP (type 1), UDP (17), and TCP (6), forwarding to `icmp_receive()`, `udp_receive()`, and `tcp_receive()`.
 4. Echo requests provoke an immediate reply; echo responses are recorded for later retrieval by the shell ping helper.
-5. Outbound traffic follows the reverse path: ICMP → IPv4 (where ARP resolution is enforced) → Ethernet → e1000 transmit ring.
+5. Outbound traffic follows the reverse path: ICMP/UDP/TCP → IPv4 (where ARP resolution and gateway routing are enforced) → Ethernet → e1000 transmit ring.
 
-The ARP layer maintains an eight-entry cache per device. It opportunistically updates on any request or reply and falls back to broadcast resolution when a mapping is missing.
+The ARP layer maintains an eight-entry cache per device with a 120 s TTL. It opportunistically updates on any ARP packet and on any inbound IPv4 packet, and falls back to broadcast resolution when a mapping is missing. Off-link destinations are sent to the gateway MAC (IP dst unchanged).
+
+Above IPv4 sit three client protocols, all single-shot and polled like ping:
+
+- **UDP** (`kernel/udp.c`): one pending datagram in a page-allocated buffer.
+- **DHCP** (`kernel/dhcp.c`): broadcast DISCOVER → REQUEST, installs address/netmask/gateway/DNS from the ACK.
+- **DNS** (`kernel/dns.c`): A-record queries (compression-aware parser) with an 8-entry cache honouring record TTLs (clamped 60 s–1 h).
+- **TCP** (`kernel/tcp.c`): single client connection — active open with SYN retransmit, cumulative ACKs with retransmission, in-order reassembly into a 32 KiB page-allocated receive buffer, FIN handling.
+- **HTTP/1.0** (`kernel/http.c`): `GET` with `Connection: close`, status/header parsing (`Content-Length`, chunked dechunking, `Cache-Control: max-age`), and a 4-entry response cache (8 KiB bodies, page-allocated). Network buffers are allocated through the paging allocator (`paging_alloc_pages`), so their footprint is tracked in whole pages (`net cache` reports it).
 
 ## Raw Socket Interface
 
@@ -41,6 +49,10 @@ Use this API for quick experiments in kernel modules without having to talk dire
 | `net arp <ipv4>` | Queries or triggers ARP resolution against the default interface. |
 | `net ping <ipv4> [count]` | Sends ICMP echo requests, collecting min/avg/max round-trip statistics. |
 | `net ip [ipv4]` | Shows or overrides the local IPv4 address used for outbound ARP and IP headers. |
+| `net dhcp` | Runs a DHCP discovery and installs the leased IPv4/netmask/gateway/DNS. |
+| `net dns <host>` | Resolves a hostname to an IPv4 address (DNS cache). |
+| `net http <url>` | HTTP/1.0 GET over TCP; prints status and body (HTTP cache on repeats). |
+| `net cache [clear]` | Shows ARP/DNS/HTTP cache entry counts and paging pages in use, or clears the caches. |
 
 ### Example Session
 
@@ -65,8 +77,8 @@ Because interrupts are not yet wired into the NIC, always run `net poll` (or use
 ## Limitations & Follow-Up Ideas
 
 - e1000 is the only supported NIC, and the stack assumes a single interface slot.
-- IPv4 fragmentation, UDP/TCP, and checksum validation beyond headers are not implemented.
-- ARP cache entries never expire; use `net arp` to refresh stale mappings manually.
+- IPv4 fragmentation, TCP listeners/server sockets, multiple simultaneous TCP connections, and TLS (`https://`) are not implemented. TCP is a single polled client connection with in-order delivery.
+- ARP cache entries expire after 120 s and are refreshed opportunistically; use `net arp` to force resolution manually.
 - `net poll` is required after every burst because interrupts are masked. Hooking ISR 11 to wake the scheduler would eliminate the busy-looping.
 - The socket layer exposes raw frames only. Higher-level protocols should build on top once packet parsing stabilizes.
 
