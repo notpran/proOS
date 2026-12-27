@@ -6,6 +6,7 @@
 #include "input.h"
 #include "ui.h"
 #include "window.h"
+#include "shell.h"
 
 #include "proc.h"
 #include "../kernel/shell.h"
@@ -21,6 +22,13 @@
 #define TERMINAL_BACKGROUND 0x00101820u
 #define TERMINAL_CURSOR 0x00F2B84Bu
 #define TERMINAL_KEY_QUEUE_CAPACITY 128u
+#define TERMINAL_ASYNC_OUTPUT_CAPACITY 256u
+
+struct terminal_async_output
+{
+    char value;
+    uint8_t clear;
+};
 
 static gui_window_t *terminal_window;
 static char output[TERMINAL_OUTPUT_CAPACITY];
@@ -38,9 +46,133 @@ static struct terminal_key_event key_queue[TERMINAL_KEY_QUEUE_CAPACITY];
 static size_t key_queue_head;
 static size_t key_queue_count;
 static pid_t key_queue_owner;
+static struct terminal_async_output async_output[TERMINAL_ASYNC_OUTPUT_CAPACITY];
+static volatile uint32_t async_output_head;
+static volatile uint32_t async_output_tail;
+static volatile int package_command_running;
+static char package_command[TERMINAL_INPUT_CAPACITY];
 
 static void terminal_render(gui_window_t *window);
 static void terminal_output_char(char value);
+static void terminal_output_clear(void);
+static void terminal_package_command_task(void);
+
+static void terminal_async_output_push(char value, int clear)
+{
+    for (;;)
+    {
+        uint32_t head = async_output_head;
+        uint32_t next = (head + 1u) % TERMINAL_ASYNC_OUTPUT_CAPACITY;
+        if (next != async_output_tail)
+        {
+            async_output[head].value = value;
+            async_output[head].clear = (uint8_t)(clear != 0);
+            __asm__ __volatile__("" ::: "memory");
+            async_output_head = next;
+            return;
+        }
+        process_yield();
+    }
+}
+
+static void terminal_async_sink_char(char value)
+{
+    terminal_async_output_push(value, 0);
+}
+
+static void terminal_async_sink_clear(void)
+{
+    terminal_async_output_push(0, 1);
+}
+
+void gui_terminal_refresh(void)
+{
+    int changed = 0;
+    while (async_output_tail != async_output_head)
+    {
+        uint32_t tail = async_output_tail;
+        struct terminal_async_output event = async_output[tail];
+        __asm__ __volatile__("" ::: "memory");
+        async_output_tail = (tail + 1u) % TERMINAL_ASYNC_OUTPUT_CAPACITY;
+        if (event.clear)
+            terminal_output_clear();
+        else
+            terminal_output_char(event.value);
+        changed = 1;
+    }
+    if (changed && terminal_window && terminal_window->id != 0)
+        terminal_render(terminal_window);
+}
+
+static int terminal_starts_with(const char *text, const char *prefix)
+{
+    while (*prefix)
+    {
+        if (*text++ != *prefix++)
+            return 0;
+    }
+    return 1;
+}
+
+static int terminal_is_package_operation(const char *command)
+{
+    while (*command == ' ')
+        ++command;
+    if (!terminal_starts_with(command, "pkg") || command[3] != ' ')
+        return 0;
+    command += 3;
+    while (*command == ' ')
+        ++command;
+    if (terminal_starts_with(command, "install"))
+        command += 7;
+    else if (terminal_starts_with(command, "update"))
+        command += 6;
+    else
+        return 0;
+    return *command == ' ' || *command == '\0';
+}
+
+static void terminal_output_text(const char *text)
+{
+    while (*text)
+        terminal_output_char(*text++);
+}
+
+static int terminal_start_package_command(const char *command)
+{
+    if (!terminal_is_package_operation(command))
+        return 0;
+    if (package_command_running)
+    {
+        terminal_output_text("A package operation is already running.\n");
+        return 1;
+    }
+
+    size_t i = 0;
+    while (command[i] && i + 1u < sizeof(package_command))
+    {
+        package_command[i] = command[i];
+        ++i;
+    }
+    package_command[i] = '\0';
+    terminal_output_text("Starting package operation in the background.\n");
+    package_command_running = 1;
+    if (process_create_kernel(terminal_package_command_task, PROC_STACK_SIZE) < 0)
+    {
+        package_command_running = 0;
+        terminal_output_text("Unable to start package operation.\n");
+    }
+    return 1;
+}
+
+static void terminal_package_command_task(void)
+{
+    vga_set_text_sink(terminal_async_sink_char, terminal_async_sink_clear);
+    (void)shell_execute_line(package_command);
+    vga_set_text_sink(NULL, NULL);
+    gui_shell_invalidate_apps();
+    package_command_running = 0;
+}
 
 static void terminal_output_clear(void)
 {
@@ -356,6 +488,18 @@ static void terminal_submit(void)
     input[0] = '\0';
     history_position = -1;
     gui_ui_request_redraw(terminal_window);
+
+    if (package_command_running)
+    {
+        terminal_output_text("A package operation is already running.\n");
+        terminal_render(terminal_window);
+        return;
+    }
+    if (terminal_start_package_command(command))
+    {
+        terminal_render(terminal_window);
+        return;
+    }
 
     /* Built-in "clear" command: wipe the terminal screen. */
     if (length == 5 && command[0] == 'c' && command[1] == 'l' &&

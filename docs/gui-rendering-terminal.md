@@ -85,9 +85,12 @@ with recovery CLI; unknown commands use the shell's existing diagnostic.
 dispatcher’s `vga_write*`, backspace, and clear operations to terminal output
 for the duration of a graphical command. The sink is removed immediately
 after dispatch, so the recovery console retains its normal VGA/VBE output.
-The existing command set is unchanged. Commands execute synchronously in the
-GUI service process, so a long-running command can temporarily delay GUI input
-and repaint processing.
+The existing command set is unchanged. Package `install` and `update`
+commands are dispatched to a worker process so the Terminal remains
+interactive; their output is queued for terminal rendering and the dock is
+rescanned when the operation finishes. Other commands execute synchronously
+in the GUI service process, so a long-running command can temporarily delay
+GUI input and repaint processing.
 
 Escape still requests CLI recovery. The existing recovery shell and input
 handoff remain in place.

@@ -1,97 +1,146 @@
 # proOS
 
-proOS is a BIOS/MBR 32-bit hobby operating system made by me!
+proOS is a BIOS/MBR 32-bit hobby operating system made by me :) 
 
-## Repository Layout
+It boots a freestanding kernel, initializes a VBE framebuffer desktop when available, and retains a shell for commands and recovery.
 
-- `boot/mbr.asm` – 512-byte MBR that loads the stage-2 loader
-- `boot/stage2.asm` – real-mode loader that switches to 32-bit protected mode, loads the kernel and a FAT16 disk image, and passes VBE framebuffer info to the kernel
-- `kernel/` – kernel sources (entry stub, linker script, VGA, shell, RAMFS, interrupts, drivers, scheduler)
-- `kernel/vbe.c|h` – framebuffer driver and text console shim
-- `kernel/gfx.c|h` – minimal compositor and demo windows
-- `kernel/fatfs.c|h` – in-memory FAT16/FAT32 filesystem used by VFS mounts
-- `kernel/memory.c|h` – kernel allocator used by processes, paging, and GUI buffers
-- `kernel/fat16_image.c` – host helper that generates `build/fat16.img` for Stage 2 to load
-- `iso/make_iso.sh` – helper to wrap the raw image in an El Torito ISO
-- `Makefile` – builds the bootloader, kernel, and raw disk image
-- `tests.md` – manual tests for this phase
+## Current features
+
+- Window manager and desktop shell with a menu bar, dock, software cursor,
+  keyboard/mouse input, and window focus, move, resize, minimize, and close.
+- Windowed Terminal backed by the same shell command dispatcher as the
+  recovery console. Press Escape to hand keyboard input to the recovery shell.
+- Local `.PMD` package bundles with versioned installs and updates. Installed
+  apps appear in the dock; Terminal install/update commands run in the
+  background so the desktop remains interactive.
+- A graphical Editor window launched from the installed Editor dock tile. It
+  supports ordinary text editing and files under `/Users/` and `/Temp/`.
+- Static ELF32/i386 native apps in a limited Ring 3 runtime, with a small
+  syscall SDK for TTY, file, and package-manager operations.
+
+## Repository layout
+
+- `boot/` — MBR and real-mode stage-2 loader.
+- `kernel/` — kernel, scheduler, syscalls, VFS/filesystems, package manager,
+  drivers, and FAT16 image builder.
+- `gui/` — framebuffer compositor, window manager, desktop shell, Terminal,
+  and graphical Editor.
+- `apps/` — freestanding native-app examples, startup/runtime, and SDK.
+- `docs/` — system-call, app/package, shell, GUI, and filesystem references.
+- `Makefile` — builds the boot stages, kernel, sample apps, and bootable image.
 
 ## Prerequisites
 
-Use MSYS2/WSL2 or another Unix-like environment on Windows. Install:
+Build in MSYS2, WSL2, or another Unix-like environment on Windows. Required
+tools are:
 
-- `nasm`
-- `i686-elf` cross toolchain (`i686-elf-ld`, `i686-elf-objcopy`)
-- `xorriso` (for ISO creation)
-- `qemu-system-i386` (optional, for quick testing)
-- `clang` (host compiler used to build the FAT16 image helper)
+- GNU Make and NASM;
+- Clang for the freestanding kernel and host FAT-image helper;
+- GNU i386/i686 ELF assembler, linker, and `objcopy` (the Makefile uses native
+  i386 binutils on Linux or its configured `i686-elf` tools on Windows).
 
-Ensure the cross toolchain binaries are on your `PATH`.
+For the native-app build guide, install `i686-elf-gcc`. QEMU is needed only to
+run the emulator; `xorriso` is needed only to create the ISO.
 
-## Build
+Ensure the required tools are on `PATH` (or configure their paths in the
+Makefile for your environment).
 
-```bash
+## Build and run
+
+```sh
 make
+make run-qemu
 ```
 
-Outputs land in `build/`:
+The build creates `build/proos.img`, `kernel.elf`/`kernel.bin`, `mbr.bin`,
+`stage2.bin`, and `fat16.img`. The FAT image includes the sample
+`HELLO.PMD`, `EDITOR.PMD`, and `TERMINAL.PMD` bundles. Stage 2 reserves 768
+sectors (384 KiB) for the kernel before the FAT image. `build/hello.pmd`,
+`build/editor.pmd`, and `build/terminal.pmd` are raw ELF app images; the
+uppercase `.PMD` directories in the FAT image are package bundles.
 
-- `proos.img` – bootable raw disk image
-- `kernel.elf` / `kernel.bin` – linked kernel artifacts
-- `mbr.bin`, `stage2.bin` – boot stages
-- `fat16.img` – FAT16 volume preloaded with `readme.txt` and `HELLO.PMD`
+Create an El Torito ISO with `xorriso`:
 
-Create an ISO (requires `xorriso`):
-
-```bash
+```sh
 make iso
 ```
 
-The script writes `build/proos.iso`.
+The ISO is written to `build/proos.iso`. Remove generated build outputs with:
 
-Clean artifacts:
-
-```bash
+```sh
 make clean
 ```
 
-## Run in QEMU
+## First steps
 
-```bash
-make run-qemu
+The desktop starts automatically when framebuffer initialization succeeds.
+Open the Terminal from the dock to run shell commands. For example, install
+the bundled Editor package so its dock tile is available:
+
+```text
+pkg install /Volumes/Disk0/EDITOR.PMD
+pkg list
 ```
-## Expected Boot Flow
 
-1. `mbr.asm` loads `stage2.asm` into 0x7E00.
-2. Stage 2 loads the kernel into 0x00010000, enables the A20 line, enters protected mode, copies the kernel to 0x00100000, and jumps to `_start`.
-3. `_start` (from `crt0.s`) sets up the stack and calls `kmain`.
-4. `kmain` initializes video, paging, VFS, the boot FAT image, device/volume inventory, and kernel services.
-5. The shell waits for keyboard input (IRQ-driven) and supports:
-   - `help`
-   - `clear`
-   - `echo <text>` / `echo <text> > <file>`
-   - `mem`
-   - `reboot`
-   - `ls`
-   - `cat <file>`
-   - `proc_list`
-6. Scheduler boots the existing init/service threads and demonstrates IPC (`ECHO: Hello` banner at boot); these legacy service threads still run in Ring 0.
-7. The boot FAT image is copied to 0x00200000 and mounted at `/Volumes/Disk0`; FAT16 and FAT32 are supported through the in-memory FAT layer.
-8. When `gfx` is entered, the framebuffer compositor draws a demo desktop with windowed output; keyboard input remains routed to the shell.
+The Editor dock tile opens the graphical system Editor. Other installed
+package tiles launch their declared native entry images. The boot volume is
+mounted at `/Volumes/Disk0`; package sources and destinations must be
+available through a mounted VFS volume.
 
-## Known Limitations
+The stock Hello sample can also be run directly from its bundle entry:
 
-- FAT volumes support 8.3 names; FAT long-filename entries are skipped. The VFS path reader is capped at small files and does not provide generic offset-based streaming.
-- The volume manager inventories partition block devices, but arbitrary physical partitions are not mounted into VFS. `/Volumes/Disk0` is the boot FAT image; optional additional FAT mounts are in-memory clones.
-- RAMFS is a fixed-capacity in-memory filesystem and is volatile across reboot.
-- `run <file.pmd|file.elf>` supports static ELF32/i386 images in the limited Ring 3 mapping. Native apps currently have only write, yield, sleep, and exit syscalls; there is no package-ID launcher or filesystem/GUI syscall API.
-- The PMD package manager installs local directory bundles on `/Volumes/Disk0` by default and can target another already-mounted VFS volume; it does not fetch remote repositories, verify signatures, resolve dependencies, or uninstall packages.
-- Framebuffer path assumes a 32-bpp VESA mode; systems without that support fall back to VGA text automatically.
-- Mouse input currently supports PS/2 relative packets, including wheel and five-button packets when the device reports them. Sensitivity can be overridden for the PS/2 source; USB HID mice, absolute tablets, and multitouch trackpads are not implemented.
-- The 32-bit paging setup does not enforce non-executable data pages, so the early native runtime is not a hardened security boundary.
-- `reboot` relies on controller reset and may fall through to an infinite `hlt` if unsupported.
+```text
+run /Volumes/Disk0/HELLO.PMD/BIN/HELLO.ELF
+```
 
-See [native-applications.md](docs/native-applications.md),
-[native-packages.md](docs/native-packages.md), and
-[update-notes-hybrid.md](docs/update-notes-hybrid.md) for the application,
-package, and filesystem contracts.
+If the graphical desktop cannot start, the recovery shell remains available.
+After GUI startup, Escape hands keyboard input to that shell.
+
+## Boot flow
+
+1. The MBR loads `boot/stage2.asm` at `0x7E00`.
+2. Stage 2 reads the kernel into temporary memory, selects a 32-bit VBE mode
+   when available, enters protected mode, and copies the kernel to
+   `0x00100000`. It loads the FAT image separately and passes framebuffer and
+   volume information to the kernel.
+3. `kernel/crt0.s` initializes the kernel runtime and calls `kmain`, which
+   initializes memory, paging, VFS, devices, and services.
+4. The GUI service starts the desktop, compositor, dock, and window manager.
+   The kernel shell remains the command/recovery backend.
+5. The boot FAT image is mounted at `/Volumes/Disk0`. Bundled packages can be
+   installed with `pkg install`; installed package entries are then available
+   in the dock.
+
+When the VBE framebuffer is unavailable or unsafe, the system falls back to
+its text/recovery path.
+
+## Limitations
+
+- FAT uses 8.3 names and the VFS/file interfaces are limited to small files
+  (currently 8191 bytes); generic offset-based streaming is not implemented.
+- The volume manager inventories physical partitions, but arbitrary physical
+  partitions are not mounted into VFS. Additional FAT mounts must already be
+  registered with VFS.
+- RAMFS is fixed-capacity and volatile across reboot.
+- Package management uses local bundles only. It does not fetch remote
+  repositories, verify signatures, resolve dependencies, or uninstall apps.
+- Native apps have restricted TTY, file (`/Users/` and `/Temp/`), and package
+  syscalls. They have no IPC, window, or GUI API; see the system-call
+  reference. The 32-bit paging setup has no execute-disable protection, so
+  this runtime is not a hardened security boundary.
+- The desktop expects a 32-bpp VBE mode. Pointing-device input is currently
+  PS/2 relative mouse input; USB HID, absolute tablets, and multitouch are not
+  implemented.
+- `reboot` relies on controller reset and may fall through to an infinite
+  `hlt` if the controller does not reset the machine.
+
+## Documentation
+
+- [Shell commands](docs/shell.md)
+- [GUI architecture](docs/gui-architecture.md)
+- [GUI input](docs/gui-input.md)
+- [Windowed Terminal and rendering](docs/gui-rendering-terminal.md)
+- [System-call reference](docs/system-calls.md)
+- [Building native applications](docs/native-applications.md)
+- [Native package bundles](docs/native-packages.md)
+- [Filesystem update notes](docs/update-notes-hybrid.md)

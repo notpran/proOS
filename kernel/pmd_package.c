@@ -476,6 +476,7 @@ static int package_remove_tree(const char *path, unsigned int depth)
             result = -1;
             break;
         }
+        process_yield();
     }
     kfree(listing);
     if (result == 0 && vfs_remove(path) < 0)
@@ -557,6 +558,7 @@ static int package_copy_tree(const char *source, const char *destination,
                 break;
             }
         }
+        process_yield();
     }
     kfree(listing);
     return result;

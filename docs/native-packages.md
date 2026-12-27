@@ -5,9 +5,10 @@
 proOS supports installing and versioning local PMD directory bundles on the
 boot volume. Installation copies package files and validates the declared
 ELF32/i386 entry image. `run` can load a raw `.pmd` or `.elf` file into the
-limited Ring 3 runtime, but it does not resolve a bundle's `CURRENT.INI`
-pointer or launch packages by ID. The desktop remains a system component, and
-the Terminal is not packaged as a user application.
+limited Ring 3 runtime; it does not take a bundle directory or a package ID.
+The desktop dock enumerates installed bundles and launches their active entry
+images. The Editor dock tile is a special case that opens the built-in
+graphical editor. The desktop and Terminal remain kernel-owned components.
 
 ## Bundle layout
 
@@ -42,6 +43,56 @@ components. Each bundle is limited to 128 files, eight directory levels, and
 interfaces and will be revisited when those interfaces support long names and
 streaming file reads.
 
+## Building and installing an app package
+
+First build a raw static ELF app as described in
+[native-applications.md](./native-applications.md). Wrap that file in a
+`.PMD` directory; the package is not itself an ELF image:
+
+```text
+MYAPP.PMD/
+  MANIFEST.INI
+  BIN/
+    MYAPP.ELF
+  ASSETS/
+    ICON.BMP
+```
+
+Use this manifest (the `icon` line and asset are optional):
+
+```ini
+format=1
+id=myapp
+name=My App
+version=0.1.0
+entry=BIN/MYAPP.ELF
+icon=ASSETS/ICON.BMP
+```
+
+The required keys are `format`, `id`, `name`, `version`, and `entry`.
+`format` must be `1`; `name` is printable ASCII (up to 32 characters);
+`entry` and the optional `icon` are relative paths using FAT 8.3 components.
+The entry must point to the built ELF file. The optional icon must be an
+uncompressed 24-bit BMP to be displayed in the dock.
+
+The bundle must already be reachable through a mounted VFS path; the package
+manager does not import files directly from the developer host. The stock
+image includes the `HELLO.PMD`, `EDITOR.PMD`, and `TERMINAL.PMD` sample
+bundles. To install the Hello sample and confirm it is registered:
+
+```text
+pkg install /Volumes/Disk0/HELLO.PMD
+pkg list
+```
+
+An installed app appears as a package tile in the desktop dock. To install a
+custom bundle, first stage its directory on a mounted volume, then pass that
+VFS path to `pkg install`, for example
+`pkg install /Volumes/Disk0/MYAPP.PMD`. `pkg update` accepts a bundle path or a
+repository directory containing package subdirectories. See
+[system-calls.md](./system-calls.md) for the corresponding app-facing package
+syscalls.
+
 ## Shell commands
 
 - `pkg list` lists packages with an active installed version.
@@ -50,6 +101,12 @@ streaming file reads.
 - `pkg update <bundle-or-repository-path> [volume-mount]` updates one package, or
   scans direct `.PMD` subdirectories and updates installed packages when a
   higher version is available.
+
+Package file operations yield between entries so the GUI and other processes
+remain responsive during installs and updates.
+In the desktop Terminal, install and update commands run in the background;
+the terminal remains interactive and the dock refreshes when the operation
+finishes.
 
 Bundle and repository paths may be relative to the shell's working directory.
 The optional volume mount must be an existing VFS mount such as

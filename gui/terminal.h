@@ -12,6 +12,7 @@ struct terminal_key_event
 };
 
 int gui_terminal_open(void);
+void gui_terminal_refresh(void);
 
 /* Write text to the terminal display (TTY output). Returns bytes written. */
 int terminal_write(const char *text, size_t length);

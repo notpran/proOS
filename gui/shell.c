@@ -1,5 +1,6 @@
 #include "shell.h"
 
+#include "editor.h"
 #include "pit.h"
 #include "terminal.h"
 #include "input.h"
@@ -330,6 +331,11 @@ void gui_shell_init(void)
     dock_scanned = 0;
 }
 
+void gui_shell_invalidate_apps(void)
+{
+    dock_scanned = 0;
+}
+
 void gui_shell_render_background(gfx_surface_t *surface)
 {
     if (!surface || !surface->pixels)
@@ -484,10 +490,19 @@ int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
         if (dock_item == 2 && gui_terminal_open() < 0)
             klog_error("gui: failed to open dock terminal");
         else if (dock_item >= SHELL_DOCK_BUILTIN_ITEMS &&
-                 dock_item < SHELL_DOCK_BUILTIN_ITEMS + (int)dock_app_count &&
-                 pmd_package_launch(
-                     dock_apps[(size_t)(dock_item - SHELL_DOCK_BUILTIN_ITEMS)].entry_path) < 0)
-            klog_error("gui: failed to launch dock app");
+                 dock_item < SHELL_DOCK_BUILTIN_ITEMS + (int)dock_app_count)
+        {
+            dock_app_t *app = &dock_apps[(size_t)(dock_item - SHELL_DOCK_BUILTIN_ITEMS)];
+            if (app->id[0] == 'E' && app->id[1] == 'D' && app->id[2] == 'I' &&
+                app->id[3] == 'T' && app->id[4] == 'O' && app->id[5] == 'R' &&
+                app->id[6] == '\0')
+            {
+                if (gui_editor_open() < 0)
+                    klog_error("gui: failed to open editor");
+            }
+            else if (pmd_package_launch(app->entry_path) < 0)
+                klog_error("gui: failed to launch dock app");
+        }
         return 1;
     }
     return 0;

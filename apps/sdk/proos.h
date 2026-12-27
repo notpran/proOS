@@ -21,6 +21,14 @@ enum pmd_syscall_number
 #define PMD_KEY_ARROW_DOWN 0x81u
 #define PMD_KEY_ARROW_LEFT 0x82u
 #define PMD_KEY_ARROW_RIGHT 0x83u
+#define PMD_KEY_PAGE_UP 0x84u
+#define PMD_KEY_PAGE_DOWN 0x85u
+#define PMD_KEY_HOME 0x86u
+#define PMD_KEY_END 0x87u
+#define PMD_KEY_DELETE 0x88u
+#define PMD_KEY_F2 0x89u
+#define PMD_KEY_F10 0x8Au
+#define PMD_KEY_F1 0x8Bu
 #define PMD_KEY_ESCAPE 0x01u
 
 struct pmd_syscall_envelope

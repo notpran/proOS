@@ -84,6 +84,21 @@ void user_inputd(void)
                     key_code = GUI_KEY_PAGE_UP;
                 else if (raw_code == 0x51u)
                     key_code = GUI_KEY_PAGE_DOWN;
+                else if (raw_code == 0x47u)
+                    key_code = GUI_KEY_HOME;
+                else if (raw_code == 0x4Fu)
+                    key_code = GUI_KEY_END;
+                else if (raw_code == 0x53u)
+                    key_code = GUI_KEY_DELETE;
+            }
+            else
+            {
+                if (raw_code == 0x3Bu)
+                    key_code = GUI_KEY_F1;
+                else if (raw_code == 0x3Cu)
+                    key_code = GUI_KEY_F2;
+                else if (raw_code == 0x44u)
+                    key_code = GUI_KEY_F10;
             }
             event.type = release ? GUI_INPUT_KEY_UP : GUI_INPUT_KEY_DOWN;
             event.x = 0;

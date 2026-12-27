@@ -25,11 +25,11 @@ static uint32_t text_length;
 static uint32_t cursor;
 static uint32_t command_length;
 static uint32_t search_length;
-static enum editor_mode mode = EDITOR_NORMAL;
+static enum editor_mode mode = EDITOR_INSERT;
 static int dirty;
 static int pending_delete;
 static int pending_g;
-static const char *status_message = "NORMAL";
+static const char *status_message = "Ready";
 
 static uint32_t string_length(const char *value)
 {
@@ -47,6 +47,36 @@ static int string_equals(const char *left, const char *right)
     return left[index] == '\0' && right[index] == '\0';
 }
 
+static int editor_path_allowed(void)
+{
+    static const char *const roots[] = { "/Users/", "/Temp/" };
+    for (uint32_t root = 0; root < sizeof(roots) / sizeof(roots[0]); ++root)
+    {
+        uint32_t length = string_length(roots[root]);
+        uint32_t index = 0;
+        while (index < length && path[index] == roots[root][index])
+            ++index;
+        if (index != length || path[index] == '\0')
+            continue;
+
+        const char *segment = path;
+        for (const char *cursor = path; ; ++cursor)
+        {
+            if (*cursor == '/' || *cursor == '\0')
+            {
+                uint32_t segment_length = (uint32_t)(cursor - segment);
+                if ((segment_length == 1u && segment[0] == '.') ||
+                    (segment_length == 2u && segment[0] == '.' && segment[1] == '.'))
+                    return 0;
+                if (*cursor == '\0')
+                    return 1;
+                segment = cursor + 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static void write_text(const char *value)
 {
     (void)pmd_write(value, string_length(value));
@@ -54,7 +84,12 @@ static void write_text(const char *value)
 
 static void buffer_insert(uint32_t position, char value)
 {
-    if (text_length + 1u >= EDITOR_CAPACITY || position > text_length)
+    if (text_length + 1u >= EDITOR_CAPACITY)
+    {
+        status_message = "File limit reached";
+        return;
+    }
+    if (position > text_length)
         return;
     for (uint32_t i = text_length; i > position; --i)
         text[i] = text[i - 1u];
@@ -62,6 +97,7 @@ static void buffer_insert(uint32_t position, char value)
     ++text_length;
     ++cursor;
     dirty = 1;
+    status_message = "Modified";
 }
 
 static uint32_t line_start(uint32_t position)
@@ -144,6 +180,7 @@ static void erase_current_line(void)
     text_length -= removed;
     cursor = start < text_length ? start : text_length;
     dirty = 1;
+    status_message = "Modified";
 }
 
 static void erase_character(void)
@@ -154,6 +191,7 @@ static void erase_character(void)
         text[i] = text[i + 1u];
     --text_length;
     dirty = 1;
+    status_message = "Modified";
 }
 
 static void erase_before_cursor(void)
@@ -247,6 +285,9 @@ static void redraw(void)
     append_render(' ', &out);
     for (uint32_t i = 0; status_message[i]; ++i)
         append_render(status_message[i], &out);
+    append_render('\n', &out);
+    for (const char *help = "F1 Mode  F2 Save  F10 Quit  i Insert"; *help; ++help)
+        append_render(*help, &out);
     append_render('\n', &out);
     if (mode == EDITOR_COMMAND || mode == EDITOR_SEARCH)
     {
@@ -363,6 +404,8 @@ static void execute_command(void)
         if (!dirty)
             pmd_exit(0);
     }
+    else if (string_equals(command, "help"))
+        status_message = "F1 mode | F2 save | F10 quit | :q! discard";
     else if (command[0] == 's' && command[1] == '/')
     {
         char old_text[48];
@@ -449,6 +492,20 @@ static void handle_normal_key(const struct pmd_key_event *event)
         move_vertical(-1);
     else if (event->code == PMD_KEY_ARROW_DOWN || ch == 'j')
         move_vertical(1);
+    else if (event->code == PMD_KEY_HOME)
+        cursor = line_start(cursor);
+    else if (event->code == PMD_KEY_END)
+        cursor = line_end(cursor);
+    else if (event->code == PMD_KEY_PAGE_UP)
+    {
+        for (uint32_t row = 0; row < EDITOR_VISIBLE_ROWS - 1u; ++row)
+            move_vertical(-1);
+    }
+    else if (event->code == PMD_KEY_PAGE_DOWN)
+    {
+        for (uint32_t row = 0; row < EDITOR_VISIBLE_ROWS - 1u; ++row)
+            move_vertical(1);
+    }
     else if (ch == 'i')
         mode = EDITOR_INSERT;
     else if (ch == 'a')
@@ -501,6 +558,45 @@ static void handle_normal_key(const struct pmd_key_event *event)
 static void handle_key(const struct pmd_key_event *event)
 {
     char ch = (char)event->ch;
+    if (event->code == PMD_KEY_F1)
+    {
+        pending_delete = 0;
+        pending_g = 0;
+        if (mode == EDITOR_INSERT)
+        {
+            mode = EDITOR_NORMAL;
+            status_message = "NORMAL";
+        }
+        else
+        {
+            mode = EDITOR_INSERT;
+            command_length = 0;
+            command[0] = '\0';
+            status_message = "INSERT";
+        }
+        return;
+    }
+    if (event->code == PMD_KEY_F2)
+    {
+        pending_delete = 0;
+        pending_g = 0;
+        if (mode == EDITOR_COMMAND || mode == EDITOR_SEARCH)
+        {
+            mode = EDITOR_NORMAL;
+            command_length = 0;
+            command[0] = '\0';
+        }
+        save_file();
+        return;
+    }
+    if (event->code == PMD_KEY_F10)
+    {
+        if (dirty)
+            status_message = "Unsaved; F2 save or F1 then :q!";
+        else
+            pmd_exit(0);
+        return;
+    }
     if (mode == EDITOR_NORMAL)
     {
         handle_normal_key(event);
@@ -509,11 +605,49 @@ static void handle_key(const struct pmd_key_event *event)
     if (mode == EDITOR_INSERT)
     {
         if (event->code == PMD_KEY_ESCAPE || ch == 27)
+        {
             mode = EDITOR_NORMAL;
+            status_message = "NORMAL";
+        }
+        else if (event->code == PMD_KEY_ARROW_LEFT)
+        {
+            if (cursor > 0)
+                --cursor;
+        }
+        else if (event->code == PMD_KEY_ARROW_RIGHT)
+        {
+            if (cursor < text_length)
+                ++cursor;
+        }
+        else if (event->code == PMD_KEY_ARROW_UP)
+            move_vertical(-1);
+        else if (event->code == PMD_KEY_ARROW_DOWN)
+            move_vertical(1);
+        else if (event->code == PMD_KEY_HOME)
+            cursor = line_start(cursor);
+        else if (event->code == PMD_KEY_END)
+            cursor = line_end(cursor);
+        else if (event->code == PMD_KEY_PAGE_UP)
+        {
+            for (uint32_t row = 0; row < EDITOR_VISIBLE_ROWS - 1u; ++row)
+                move_vertical(-1);
+        }
+        else if (event->code == PMD_KEY_PAGE_DOWN)
+        {
+            for (uint32_t row = 0; row < EDITOR_VISIBLE_ROWS - 1u; ++row)
+                move_vertical(1);
+        }
+        else if (event->code == PMD_KEY_DELETE)
+            erase_character();
         else if (ch == '\b' || ch == 0x7F)
             erase_before_cursor();
         else if (ch == '\r' || ch == '\n')
             buffer_insert(cursor, '\n');
+        else if (ch == '\t')
+        {
+            for (uint32_t spaces = 0; spaces < 4u; ++spaces)
+                buffer_insert(cursor, ' ');
+        }
         else if (ch >= 0x20 && ch <= 0x7E)
             buffer_insert(cursor, ch);
         return;
@@ -548,8 +682,8 @@ static int read_path(void)
 {
     uint32_t length = 0;
     struct pmd_key_event event;
-    write_text("proOS Editor 0.1\n");
-    write_text("File path under /Users or /Temp: ");
+    write_text("proOS Editor\n");
+    write_text("Open or create a file under /Users or /Temp: ");
     for (;;)
     {
         if (pmd_tty_read_wait(&event) < 0)
@@ -559,7 +693,19 @@ static int read_path(void)
         {
             path[length] = '\0';
             write_text("\n");
-            return length > 0 ? 0 : -1;
+            if (length == 0)
+            {
+                write_text("A file path is required.\nFile path: ");
+                continue;
+            }
+            if (!editor_path_allowed())
+            {
+                write_text("Use a path under /Users/ or /Temp/.\nFile path: ");
+                length = 0;
+                path[0] = '\0';
+                continue;
+            }
+            return 0;
         }
         if (ch == '\b' || ch == 0x7F)
         {

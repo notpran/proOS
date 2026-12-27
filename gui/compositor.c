@@ -5,6 +5,7 @@
 #include "shell.h"
 #include "ui.h"
 #include "input.h"
+#include "terminal.h"
 
 #define DESKTOP_COLOR 0x0018202Cu
 #define WINDOW_COLOR 0x00E5E7EBu
@@ -145,6 +146,7 @@ void gui_compositor_render(void)
     size_t count;
     if (!backbuffer)
         return;
+    gui_terminal_refresh();
     gui_shell_render_background(backbuffer);
     count = gui_window_snapshot(windows, GUI_MAX_WINDOWS);
     for (size_t order = 0; order < count; ++order)

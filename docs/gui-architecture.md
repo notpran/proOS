@@ -60,7 +60,7 @@ Reinitializing the window system releases any existing registered surfaces befor
 4. software arrow cursor;
 5. framebuffer presentation.
 
-The shell uses actual framebuffer dimensions and existing drawing primitives. It provides a dark top bar with `PROOS`, `FILE`, `VIEW`, and `HELP` labels, a system indicator, and an `UP:` uptime value derived from PIT ticks. It does not claim wall-clock or RTC support. The dock has five icons with hover and selection feedback. Its third item launches or restores the Terminal; other selections do not launch applications because no application-launch service exists. The left menu opens a small functional menu panel; its current entries are visual-only and do not perform unsupported actions.
+The shell uses actual framebuffer dimensions and existing drawing primitives. It provides a dark top bar with `PROOS`, `FILE`, `VIEW`, and `HELP` labels, a system indicator, and an `UP:` uptime value derived from PIT ticks. It does not claim wall-clock or RTC support. The dock has five built-in icons with hover and selection feedback. Its third item launches or restores the Terminal. Installed package tiles launch their package entry point, except for the Editor package, which opens the kernel-owned graphical editor window. The left menu opens a small functional menu panel; its current entries are visual-only and do not perform unsupported actions.
 
 Shell input is routed before window hit testing for left-button menu and dock clicks. Mouse movement updates dock hover state. The shell remains independent of window ownership and does not add a second compositor.
 
@@ -113,7 +113,7 @@ Current limitations:
 - no automated graphics or input tests;
 - PS/2 mouse is the only implemented pointing-device interface; USB HID and USB host-controller support were not found;
 - the system indicator shows uptime ticks, not real wall-clock time;
-- the four non-terminal dock items remain placeholders.
+- dock package tiles currently use a special built-in GUI implementation for the Editor; other packages still launch their native entry points.
 
 ## Startup and CLI recovery
 

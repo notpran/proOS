@@ -44,8 +44,8 @@ endif
 # Override any of these from the environment if your paths differ.
 ifeq ($(OS),Windows)
     CROSS_PREFIX := /c/devtools/i686-elf-tools-windows/bin/
-    CC := $(CROSS_PREFIX)clang$(EXEEXT)
-    CXX := $(CROSS_PREFIX)clang++$(EXEEXT)
+    CC := clang$(EXEEXT)
+    CXX := clang++$(EXEEXT)
     AS := $(CROSS_PREFIX)i686-elf-as$(EXEEXT)
     LD := $(CROSS_PREFIX)i686-elf-ld$(EXEEXT)
     OBJCOPY := $(CROSS_PREFIX)i686-elf-objcopy$(EXEEXT)
@@ -80,9 +80,9 @@ FAT16_IMG_TOOL := $(BUILD_DIR)/fat16_image$(EXEEXT)
 FAT16_IMG := $(BUILD_DIR)/fat16.img
 FAT16_SECTORS := 512
 STAGE2_SECTORS := 4
-# Reserve enough space for the kernel binary (currently ~245 KiB).
+# Reserve 384 KiB for the kernel; the current image is about 325 KiB.
 # Keep headroom so stage2 never truncates the loaded kernel.
-KERNEL_SECTORS := 640
+KERNEL_SECTORS := 768
 KERNEL_OFFSET := 5
 FAT16_OFFSET := $(shell expr $(KERNEL_OFFSET) + $(KERNEL_SECTORS))
 
@@ -161,11 +161,12 @@ GUI_OBJS := $(BUILD_DIR)/gui/graphics.o \
 		    $(BUILD_DIR)/gui/compositor.o \
 		    $(BUILD_DIR)/gui/desktop.o \
 		    $(BUILD_DIR)/gui/shell.o \
-		    $(BUILD_DIR)/gui/terminal.o
+		    $(BUILD_DIR)/gui/terminal.o \
+		    $(BUILD_DIR)/gui/editor.o
 
 KERNEL_OBJS += $(GUI_OBJS)
 
-export PATH := /c/i386-elf-binutils:$(PATH)
+export PATH := /c/i386-elf-binutils:$(PATH)	
 MODULE_EXT := kmd
 MODULES := fs ps2kbd ps2mouse pit rtc biosdisk ata time
 MODULE_OBJS := $(addprefix $(BUILD_DIR)/modules/, $(addsuffix _module.o, $(MODULES)))
@@ -255,23 +256,23 @@ $(FAT16_IMG_TOOL): kernel/fat16_image.c | $(BUILD_DIR)
 # Native PMD sample app (apps/hello.c), embedded in the FAT image inside the
 # HELLO.PMD bundle directory.
 $(BUILD_DIR)/hello.pmd: apps/hello.c apps/runtime.c apps/start.S apps/linker.ld apps/sdk/proos.h | $(BUILD_DIR)
-	$(CC) -x assembler-with-cpp -c apps/start.S -o $(BUILD_DIR)/apps_start.o
-	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
-	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/hello.c -o $(BUILD_DIR)/apps_hello.o
+	$(CC) $(ASM_CPP_FLAGS) -c apps/start.S -o $(BUILD_DIR)/apps_start.o
+	$(CC) $(CFLAGS) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
+	$(CC) $(CFLAGS) -Iapps -c apps/hello.c -o $(BUILD_DIR)/apps_hello.o
 	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_hello.o -o $@
 
 # Native PMD editor app (apps/editor.c), installed as EDITOR.PMD.
 $(BUILD_DIR)/editor.pmd: apps/editor.c apps/runtime.c apps/start.S apps/linker.ld apps/sdk/proos.h | $(BUILD_DIR)
-	$(CC) -x assembler-with-cpp -c apps/start.S -o $(BUILD_DIR)/apps_start.o
-	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
-	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/editor.c -o $(BUILD_DIR)/apps_editor.o
+	$(CC) $(ASM_CPP_FLAGS) -c apps/start.S -o $(BUILD_DIR)/apps_start.o
+	$(CC) $(CFLAGS) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
+	$(CC) $(CFLAGS) -Iapps -c apps/editor.c -o $(BUILD_DIR)/apps_editor.o
 	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_editor.o -o $@
 
 # Native PMD terminal app (apps/terminal.c), installed as TERMINAL.PMD.
 $(BUILD_DIR)/terminal.pmd: apps/terminal.c apps/runtime.c apps/start.S apps/linker.ld apps/sdk/proos.h | $(BUILD_DIR)
-	$(CC) -x assembler-with-cpp -c apps/start.S -o $(BUILD_DIR)/apps_start.o
-	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
-	$(CC) $(filter-out --target=$(TARGET),$(CFLAGS)) -Iapps -c apps/terminal.c -o $(BUILD_DIR)/apps_terminal.o
+	$(CC) $(ASM_CPP_FLAGS) -c apps/start.S -o $(BUILD_DIR)/apps_start.o
+	$(CC) $(CFLAGS) -Iapps -c apps/runtime.c -o $(BUILD_DIR)/apps_runtime.o
+	$(CC) $(CFLAGS) -Iapps -c apps/terminal.c -o $(BUILD_DIR)/apps_terminal.o
 	$(LD) -T apps/linker.ld -nostdlib $(BUILD_DIR)/apps_start.o $(BUILD_DIR)/apps_runtime.o $(BUILD_DIR)/apps_terminal.o -o $@
 
 $(FAT16_IMG): $(FAT16_IMG_TOOL) $(DISK_MODULE_MODS) $(BUILD_DIR)/hello.pmd $(BUILD_DIR)/editor.pmd $(BUILD_DIR)/terminal.pmd | $(BUILD_DIR)
@@ -292,9 +293,6 @@ $(ISO_IMG): $(DISK_IMG)
 iso: $(ISO_IMG)
 
 run-qemu: $(DISK_IMG)
-	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG)
-
-run-qemu-test: $(DISK_IMG)
 	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG)
 
 run-debug: $(DISK_IMG)
