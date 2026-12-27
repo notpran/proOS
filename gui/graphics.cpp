@@ -4,14 +4,19 @@
  *
  *   record:  compositor/shell/ui draw into off-screen gfx_surface_t objects
  *   execute: GraphicsCore rasterises fills/lines/blits into the backbuffer
- *   present: backbuffer is copied to the VBE linear framebuffer (with
- *            colour packing when the mode is not native 32-bit)
+ *   present: a graphics backend (see graphics_backend.h) pushes the
+ *            backbuffer to the display:
+ *              - Virtio-GPU backend: transfer + flush the backbuffer as
+ *                a 2D resource backing store (no framebuffer copy).
+ *              - Software/VBE backend: row-by-row copy into the VBE
+ *                linear framebuffer (with colour packing when the
+ *                mode is not native 32-bit).
  *
- * There is no GPU behind this yet (no stdvga/qxl/virtio-gpu driver), so
- * this stage is a software rasteriser in the same shape a future hardware
- * backend would plug into; see docs/render-pipeline.md. The public API in
- * graphics.h stays C-linkage so the rest of the GUI remains plain C. */
+ * Virtio-GPU is probed first and falls back to software/VBE when no
+ * accelerated device is present. The public API in graphics.h stays
+ * C-linkage so the rest of the GUI remains plain C. */
 #include "graphics.h"
+#include "graphics_backend.h"
 
 #include "memory.h"
 #include "vbe.h"
@@ -20,37 +25,134 @@
 
 namespace {
 
+/* Copy a surface into the VBE linear framebuffer. */
+bool present_to_vbe(const gfx_surface_t &surface)
+{
+    uint32_t *front;
+    int native_color;
+    uint32_t rows;
+    uint32_t cols;
+
+    if (!surface.pixels || !vbe_available())
+        return false;
+    front = vbe_framebuffer();
+    if (!front)
+        return false;
+    native_color = vbe_color_is_native();
+    rows = surface.height < vbe_height() ? surface.height : vbe_height();
+    cols = surface.width < vbe_width() ? surface.width : vbe_width();
+    for (uint32_t row = 0; row < rows; ++row)
+    {
+        uint32_t *dst = (uint32_t *)((uint8_t *)front + (size_t)row * vbe_pitch());
+        const uint32_t *src = surface.pixels + (size_t)row * surface.stride;
+        for (uint32_t col = 0; col < cols; ++col)
+            dst[col] = native_color ? src[col] : vbe_pack_color(src[col]);
+    }
+    return true;
+}
+
+struct SoftwareBackendState
+{
+    bool reserved;
+};
+
+int software_init(gfx_backend *backend)
+{
+    SoftwareBackendState *state;
+    uint32_t width;
+    uint32_t height;
+
+    if (!backend || !vbe_available())
+        return -1;
+    width = vbe_width();
+    height = vbe_height();
+    if (width == 0 || height == 0 || width > (uint32_t)INT_MAX ||
+        height > (uint32_t)INT_MAX || vbe_pitch() % sizeof(uint32_t) != 0 ||
+        vbe_pitch() < width * (uint32_t)sizeof(uint32_t) ||
+        (size_t)(vbe_pitch() / sizeof(uint32_t)) >
+            (size_t)-1 / height / sizeof(uint32_t))
+        return -1;
+    state = (SoftwareBackendState *)kalloc_zero(sizeof(*state));
+    if (!state)
+        return -1;
+    backend->state = state;
+    backend->width = width;
+    backend->height = height;
+    return 0;
+}
+
+int software_attach_backbuffer(gfx_backend *backend, gfx_surface_t *surface)
+{
+    (void)backend;
+    (void)surface;
+    return 0;
+}
+
+int software_present(gfx_backend *backend, const gfx_surface_t *surface)
+{
+    if (!backend || !surface)
+        return -1;
+    return present_to_vbe(*surface) ? 0 : -1;
+}
+
+void software_destroy(gfx_backend *backend)
+{
+    if (!backend)
+        return;
+    kfree(backend->state);
+    kfree(backend);
+}
+
+const gfx_backend_ops_t software_ops = {
+    GFX_BACKEND_SOFTWARE_VBE,
+    "software-vbe",
+    software_init,
+    software_attach_backbuffer,
+    software_present,
+    software_destroy,
+};
+
 class GraphicsCore {
 public:
     bool init()
     {
-        size_t backbuffer_bytes;
         if (ready_)
             return true;
-        if (!vbe_available())
-            return false;
 
-        framebuffer_.address = (uint32_t)(uintptr_t)vbe_framebuffer();
-        framebuffer_.width = vbe_width();
-        framebuffer_.height = vbe_height();
-        framebuffer_.pitch = vbe_pitch();
-        framebuffer_.bpp = 32;
-        if (framebuffer_.width == 0 || framebuffer_.height == 0 ||
-            framebuffer_.width > (uint32_t)INT_MAX ||
-            framebuffer_.height > (uint32_t)INT_MAX ||
-            framebuffer_.width > UINT32_MAX / sizeof(uint32_t) ||
-            framebuffer_.pitch % sizeof(uint32_t) != 0 ||
-            framebuffer_.pitch < framebuffer_.width * (uint32_t)sizeof(uint32_t) ||
-            (size_t)(framebuffer_.pitch / sizeof(uint32_t)) >
-                (size_t)-1 / framebuffer_.height / sizeof(uint32_t))
+        /* Prefer the accelerated Virtio-GPU backend; fall back to the
+         * software/VBE backend when no such device is present. */
+        backend_ = gfx_backend_create_virtio_gpu();
+        if (backend_ && gfx_backend_init(backend_) == 0 &&
+            allocate_backbuffer(backend_->width, backend_->height, backend_->width) &&
+            gfx_backend_attach_backbuffer(backend_, &backbuffer_) == 0)
+        {
+            finish_init_from_backend();
+            ready_ = true;
+            return true;
+        }
+        reset_after_failed_init();
+
+        backend_ = gfx_backend_create_software_vbe();
+        if (!backend_ || gfx_backend_init(backend_) < 0)
+        {
+            reset_after_failed_init();
             return false;
-        backbuffer_.width = framebuffer_.width;
-        backbuffer_.height = framebuffer_.height;
-        backbuffer_.stride = framebuffer_.pitch / sizeof(uint32_t);
-        backbuffer_bytes = (size_t)backbuffer_.stride * backbuffer_.height * sizeof(uint32_t);
-        backbuffer_.pixels = (uint32_t *)kalloc_zero(backbuffer_bytes);
-        ready_ = backbuffer_.pixels != nullptr;
-        return ready_;
+        }
+        if (vbe_pitch() % sizeof(uint32_t) != 0)
+        {
+            reset_after_failed_init();
+            return false;
+        }
+        if (!allocate_backbuffer(backend_->width, backend_->height,
+                                 vbe_pitch() / sizeof(uint32_t)) ||
+            gfx_backend_attach_backbuffer(backend_, &backbuffer_) < 0)
+        {
+            reset_after_failed_init();
+            return false;
+        }
+        finish_init_from_backend();
+        ready_ = true;
+        return true;
     }
 
     const framebuffer_t *framebuffer() const { return ready_ ? &framebuffer_ : nullptr; }
@@ -167,20 +269,18 @@ public:
 
     void present()
     {
-        int native_color;
         if (!ready_)
             return;
-        uint32_t *front = vbe_framebuffer();
-        if (!front)
+        if (backend_ && gfx_backend_present(backend_, &backbuffer_) == 0)
             return;
-        native_color = vbe_color_is_native();
-        for (uint32_t row = 0; row < framebuffer_.height; ++row)
-        {
-            uint32_t *dst = (uint32_t *)((uint8_t *)front + (size_t)row * framebuffer_.pitch);
-            const uint32_t *src = backbuffer_.pixels + (size_t)row * backbuffer_.stride;
-            for (uint32_t col = 0; col < framebuffer_.width; ++col)
-                dst[col] = native_color ? src[col] : vbe_pack_color(src[col]);
-        }
+        /* Fallback (e.g. Virtio submit failed but a VBE mode exists). */
+        (void)present_to_vbe(backbuffer_);
+    }
+
+    int backend_kind() const { return backend_ && backend_->ops ? (int)backend_->ops->kind : 0; }
+    const char *backend_name() const
+    {
+        return backend_ && backend_->ops && backend_->ops->name ? backend_->ops->name : "software-vbe";
     }
 
     gfx_surface_t *create_surface(uint32_t width, uint32_t height)
@@ -215,6 +315,45 @@ public:
     }
 
 private:
+    bool allocate_backbuffer(uint32_t width, uint32_t height, uint32_t stride)
+    {
+        size_t backbuffer_bytes;
+
+        if (width == 0 || height == 0 || width > (uint32_t)INT_MAX ||
+            height > (uint32_t)INT_MAX || stride < width ||
+            (size_t)stride > (size_t)-1 / height / sizeof(uint32_t))
+            return false;
+        framebuffer_.address = vbe_available() ? (uint32_t)(uintptr_t)vbe_framebuffer() : 0;
+        framebuffer_.width = width;
+        framebuffer_.height = height;
+        framebuffer_.pitch = stride * (uint32_t)sizeof(uint32_t);
+        framebuffer_.bpp = 32;
+        backbuffer_.width = width;
+        backbuffer_.height = height;
+        backbuffer_.stride = stride;
+        backbuffer_bytes = (size_t)stride * height * sizeof(uint32_t);
+        backbuffer_.pixels = (uint32_t *)kalloc_zero(backbuffer_bytes);
+        return backbuffer_.pixels != nullptr;
+    }
+
+    void finish_init_from_backend()
+    {
+        if (backend_ && backend_->ops)
+            backbuffer_.backend_kind = (uint32_t)backend_->ops->kind;
+    }
+
+    void reset_after_failed_init()
+    {
+        if (backend_)
+        {
+            gfx_backend_destroy(backend_);
+            backend_ = nullptr;
+        }
+        kfree(backbuffer_.pixels);
+        backbuffer_ = gfx_surface_t{};
+        framebuffer_ = framebuffer_t{};
+    }
+
     bool clip(const gfx_surface_t *surface, int *x, int *y, int *width, int *height) const
     {
         int64_t left;
@@ -252,6 +391,7 @@ private:
 
     framebuffer_t framebuffer_{};
     gfx_surface_t backbuffer_{};
+    gfx_backend *backend_ = nullptr;
     bool ready_ = false;
 };
 
@@ -261,7 +401,47 @@ GraphicsCore core;
 
 extern "C" {
 
+gfx_backend *gfx_backend_create_software_vbe(void)
+{
+    gfx_backend *backend = (gfx_backend *)kalloc_zero(sizeof(*backend));
+    if (!backend)
+        return nullptr;
+    backend->ops = &software_ops;
+    return backend;
+}
+
+int gfx_backend_init(gfx_backend *backend)
+{
+    return backend && backend->ops && backend->ops->init ? backend->ops->init(backend) : -1;
+}
+
+int gfx_backend_attach_backbuffer(gfx_backend *backend, gfx_surface_t *surface)
+{
+    if (!backend || !surface)
+        return -1;
+    if (!backend->ops || !backend->ops->attach_backbuffer)
+        return 0;
+    return backend->ops->attach_backbuffer(backend, surface);
+}
+
+int gfx_backend_present(gfx_backend *backend, const gfx_surface_t *surface)
+{
+    return backend && backend->ops && backend->ops->present && surface
+               ? backend->ops->present(backend, surface)
+               : -1;
+}
+
+void gfx_backend_destroy(gfx_backend *backend)
+{
+    if (backend && backend->ops && backend->ops->destroy)
+        backend->ops->destroy(backend);
+    else
+        kfree(backend);
+}
+
 int gfx_init(void) { return core.init() ? 0 : -1; }
+int gfx_backend_kind(void) { return core.backend_kind(); }
+const char *gfx_backend_name(void) { return core.backend_name(); }
 const framebuffer_t *gfx_framebuffer(void) { return core.framebuffer(); }
 gfx_surface_t *gfx_backbuffer(void) { return core.backbuffer(); }
 void gfx_clear(uint32_t color) { core.clear(color); }

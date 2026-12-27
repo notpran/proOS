@@ -130,6 +130,8 @@ KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/spinlock.o \
 		   $(BUILD_DIR)/sync.o \
 		   $(BUILD_DIR)/pci.o \
+		   $(BUILD_DIR)/virtio.o \
+		   $(BUILD_DIR)/virtio_gpu.o \
 		   $(BUILD_DIR)/e1000.o \
 		   $(BUILD_DIR)/net.o \
 		   $(BUILD_DIR)/net_socket.o \
@@ -156,6 +158,7 @@ KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/module_symbols.o
 
 GUI_OBJS := $(BUILD_DIR)/gui/graphics.o \
+		    $(BUILD_DIR)/gui/graphics_virtio.o \
 		    $(BUILD_DIR)/gui/ui.o \
 		    $(BUILD_DIR)/gui/window.o \
 		    $(BUILD_DIR)/gui/compositor.o \
@@ -294,6 +297,9 @@ iso: $(ISO_IMG)
 
 run-qemu: $(DISK_IMG)
 	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG)
+
+run-qemu-virtio: $(DISK_IMG)
+	$(QEMU_RUN_ENV) $(QEMU) -vga none -device virtio-gpu-pci -drive format=raw,file=$(DISK_IMG)
 
 run-debug: $(DISK_IMG)
 	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log

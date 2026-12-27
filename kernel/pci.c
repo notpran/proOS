@@ -30,6 +30,23 @@ void pci_config_write32(uint8_t bus, uint8_t slot, uint8_t function, uint8_t off
     outl(PCI_CONFIG_DATA_PORT, value);
 }
 
+uint8_t pci_config_read8(uint8_t bus, uint8_t slot, uint8_t function, uint8_t offset)
+{
+    uint32_t value = pci_config_read32(bus, slot, function, offset);
+    uint8_t shift = (uint8_t)((offset & 0x3u) * 8u);
+    return (uint8_t)((value >> shift) & 0xFFu);
+}
+
+void pci_config_write8(uint8_t bus, uint8_t slot, uint8_t function, uint8_t offset, uint8_t value)
+{
+    uint32_t current = pci_config_read32(bus, slot, function, offset);
+    uint8_t shift = (uint8_t)((offset & 0x3u) * 8u);
+    uint32_t mask = 0xFFu << shift;
+    current &= ~mask;
+    current |= ((uint32_t)value) << shift;
+    pci_config_write32(bus, slot, function, offset, current);
+}
+
 uint16_t pci_config_read16(uint8_t bus, uint8_t slot, uint8_t function, uint8_t offset)
 {
     uint32_t value = pci_config_read32(bus, slot, function, offset);
