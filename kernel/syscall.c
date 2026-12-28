@@ -781,7 +781,13 @@ static int32_t syscall_invoke(struct syscall_envelope *msg)
         msg->number != SYS_PMD_FILE_WRITE &&
         msg->number != SYS_PMD_PACKAGE_LIST &&
         msg->number != SYS_PMD_PACKAGE_INSTALL &&
-        msg->number != SYS_PMD_PACKAGE_UPDATE)
+        msg->number != SYS_PMD_PACKAGE_UPDATE &&
+        /* FILE_LIST/MKDIR were missing here: every PMD app listing a
+         * folder (Files, the PMD editor's folder view) got -1 even
+         * though the handler was registered -- the file manager
+         * appeared empty everywhere. */
+        msg->number != SYS_PMD_FILE_LIST &&
+        msg->number != SYS_PMD_FILE_MKDIR)
         return -1;
 
     if (msg->number >= SYSCALL_TABLE_SIZE)

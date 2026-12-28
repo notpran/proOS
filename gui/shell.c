@@ -504,6 +504,12 @@ void gui_shell_invalidate_apps(void)
     dock_scanned = 0;
 }
 
+/* Cycle focus to the next visible window (menu: "Window list"). */
+void gui_window_list_and_focus(void)
+{
+    (void)gui_window_focus_next();
+}
+
 void gui_shell_render_background(gfx_surface_t *surface)
 {
     if (!surface || !surface->pixels)
@@ -556,8 +562,8 @@ static void ui_bar_text(gfx_surface_t *surface, int x, int y, const char *text,
 }
 
 #define SHELL_MENU_ITEM_HEIGHT 22
-#define SHELL_MENU_ITEM_COUNT  5
-#define SHELL_MENU_WIDTH       168
+#define SHELL_MENU_ITEM_COUNT  11
+#define SHELL_MENU_WIDTH       184
 #define SHELL_MENU_HEIGHT      (SHELL_MENU_ITEM_COUNT * SHELL_MENU_ITEM_HEIGHT + 8)
 
 static int menu_item_at(int cursor_x, int cursor_y)
@@ -695,6 +701,12 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
         static const char *const items[SHELL_MENU_ITEM_COUNT] = {
             "About proOS",
             "Wiki (help)",
+            "Cascade windows",
+            "Tile side by side",
+            "Tile top to bottom",
+            "Maximize window",
+            "Send window to back",
+            "Window list",
             "Log Out (CLI)",
             "Reboot",
             "Shut Down"
@@ -708,7 +720,8 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
             int iy = GUI_SHELL_MENU_HEIGHT + 4 + i * SHELL_MENU_ITEM_HEIGHT;
             int active = (menu_hover == i);
             uint32_t row_bg = active ? 0x00304763u : SHELL_MENU_PANEL;
-            uint32_t row_fg = (i == 4) ? 0x00F87171u : SHELL_MENU_TEXT;
+            uint32_t row_fg = (i == SHELL_MENU_ITEM_COUNT - 1) ? 0x00F87171u
+                                                               : SHELL_MENU_TEXT;
             if (active)
                 gfx_fill_rect(surface, 10, iy, SHELL_MENU_WIDTH - 4,
                               SHELL_MENU_ITEM_HEIGHT, row_bg);
@@ -768,18 +781,54 @@ int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
                 klog_error("gui: failed to open Wiki");
             return 1;
         }
+        /* Window management. Arrange/reorder act on all visible windows;
+         * maximize/send-to-back act on the focused one. */
         if (choice == 2)
+        {
+            gui_window_arrange_cascade();
+            return 1;
+        }
+        if (choice == 3)
+        {
+            gui_window_arrange_tile_side_by_side();
+            return 1;
+        }
+        if (choice == 4)
+        {
+            gui_window_arrange_tile_top_bottom();
+            return 1;
+        }
+        if (choice == 5)
+        {
+            gui_window_t *focused = gui_window_focused();
+            if (focused)
+                gui_window_toggle_maximize(focused);
+            return 1;
+        }
+        if (choice == 6)
+        {
+            gui_window_t *focused = gui_window_focused();
+            if (focused)
+                gui_window_lower(focused);
+            return 1;
+        }
+        if (choice == 7)
+        {
+            gui_window_list_and_focus();
+            return 1;
+        }
+        if (choice == 8)
         {
             cli_request_recovery();
             return 1;
         }
-        if (choice == 3)
+        if (choice == 9)
         {
             klog_info("gui: reboot requested from menu");
             outb(0x64, 0xFE);
             return 1;
         }
-        if (choice == 4)
+        if (choice == 10)
         {
             klog_info("gui: shutdown requested from menu");
             power_shutdown();

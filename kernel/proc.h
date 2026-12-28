@@ -149,6 +149,8 @@ void process_system_init(void);
 int process_create(void (*entry)(void), size_t stack_size);
 int process_create_kernel(void (*entry)(void), size_t stack_size);
 int process_create_pmd(const void *image, size_t image_size);
+/* Same, with a title for the app's own terminal window (max ~39 chars). */
+int process_create_pmd_named(const void *image, size_t image_size, const char *title);
 void process_yield(void);
 void process_exit(int code);
 void process_block_current(void);

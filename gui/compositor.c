@@ -13,6 +13,12 @@
 #define TITLE_COLOR 0x001F2937u
 #define CURSOR_COLOR 0x00FFFFFFu
 #define MINIMIZE_COLOR 0x00F2B84Bu
+#define MAXIMIZE_COLOR 0x00A3E635u
+#define RESIZE_PREVIEW_COLOR 0x00F2B84Bu
+/* How close to the right/bottom edge a press must be to start resizing,
+ * and the double-click window for title-bar maximize (in PIT ticks). */
+#define WINDOW_RESIZE_EDGE 10
+#define WINDOW_DOUBLE_CLICK_TICKS (PIT_DEFAULT_HZ / 2u)
 
 /* Cursor save-under bounding box relative to (cursor_x, cursor_y).
  * draw_cursor() writes x in [-1, +7] and y in [0, +15]. */
@@ -38,6 +44,12 @@ static gui_window_t *drag_window;
 static gui_window_t *resize_window;
 static int resize_width;
 static int resize_height;
+/* Which axes the current resize drag changes: 1 = width (right edge),
+ * 2 = height (bottom edge), 3 = both (bottom-right corner). */
+static int resize_axes;
+/* Stamp of the last title-bar press, for double-click-to-maximize. */
+static gui_window_t *last_title_window;
+static uint64_t last_title_tick;
 static int redraw_requested = 1;
 static int cursor_dirty;
 static uint64_t last_render_tick;
@@ -279,7 +291,26 @@ static void render_window_layers(gfx_surface_t *backbuffer)
         gfx_fill_rect(backbuffer, add_coordinate(selected->x, (int)selected->width - 16),
                      add_coordinate(selected->y, -16), 12, 12, 0x00DC2626u);
         gfx_fill_rect(backbuffer, add_coordinate(selected->x, (int)selected->width - 32),
-                 add_coordinate(selected->y, -16), 12, 12, MINIMIZE_COLOR);
+                 add_coordinate(selected->y, -16), 12, 12, MAXIMIZE_COLOR);
+        gfx_fill_rect(backbuffer, add_coordinate(selected->x, (int)selected->width - 48),
+                      add_coordinate(selected->y, -16), 12, 12, MINIMIZE_COLOR);
+        /* Maximize glyph: one square; overlapping pair when maximized
+         * (click again to restore). Drawn in the title-bar colour. */
+        if (selected->maximized)
+        {
+            gfx_draw_rect(backbuffer,
+                          add_coordinate(selected->x, (int)selected->width - 29),
+                          add_coordinate(selected->y, -15), 6, 6, TITLE_COLOR);
+            gfx_draw_rect(backbuffer,
+                          add_coordinate(selected->x, (int)selected->width - 32),
+                          add_coordinate(selected->y, -12), 6, 6, TITLE_COLOR);
+        }
+        else
+        {
+            gfx_draw_rect(backbuffer,
+                          add_coordinate(selected->x, (int)selected->width - 30),
+                          add_coordinate(selected->y, -14), 8, 8, TITLE_COLOR);
+        }
         gfx_blit_alpha(backbuffer, selected->surface, selected->x, selected->y,
                        selected->opacity);
         if (selected->title)
@@ -289,10 +320,18 @@ static void render_window_layers(gfx_surface_t *backbuffer)
             gui_ui_set_colors(&ui, 0x00E8F0F7u, TITLE_COLOR);
             gui_ui_draw_text(&ui, add_coordinate(selected->x, 8),
                          add_coordinate(selected->y, -14), selected->title,
-                         (int)selected->width - 56, 8, 0);
+                         (int)selected->width - 72, 8, 0);
         }
         gfx_draw_rect(backbuffer, add_coordinate(selected->x, -1), add_coordinate(selected->y, -20),
                       (int)selected->width + 2, (int)selected->height + 21, WINDOW_BORDER);
+        /* Live resize outline: the real surface is only recreated on
+         * mouse-up, so while dragging an edge/corner show where the
+         * window will end up. */
+        if (resize_window == selected)
+            gfx_draw_rect(backbuffer, add_coordinate(selected->x, -3),
+                          add_coordinate(selected->y, -22),
+                          resize_width + 6, resize_height + 25,
+                          RESIZE_PREVIEW_COLOR);
     }
 }
 
@@ -394,15 +433,17 @@ void gui_compositor_dispatch(const gui_event_t *event)
     {
         gui_compositor_set_cursor(add_coordinate(cursor_x, event->x),
                                   add_coordinate(cursor_y, event->y));
-        if (drag_window && (event->buttons & 1u))
+        if (drag_window && !drag_window->maximized && (event->buttons & 1u))
             gui_window_move(drag_window, add_coordinate(drag_window->x, event->x),
                             add_coordinate(drag_window->y, event->y));
         if (resize_window && (event->buttons & 1u))
         {
-            resize_width = clamp_resize_dimension(add_coordinate(resize_width, event->x),
-                                                  resize_window->min_width);
-            resize_height = clamp_resize_dimension(add_coordinate(resize_height, event->y),
-                                                   resize_window->min_height);
+            if (resize_axes & 1)
+                resize_width = clamp_resize_dimension(add_coordinate(resize_width, event->x),
+                                                      resize_window->min_width);
+            if (resize_axes & 2)
+                resize_height = clamp_resize_dimension(add_coordinate(resize_height, event->y),
+                                                       resize_window->min_height);
             gui_compositor_request_redraw();
         }
     }
@@ -434,29 +475,61 @@ void gui_compositor_dispatch(const gui_event_t *event)
         resize_window = NULL;
         if (hit)
         {
+            int64_t rel_x = (int64_t)cursor_x - hit->x;
+            int64_t rel_y = (int64_t)cursor_y - hit->y;
             gui_window_focus(hit);
-            if (cursor_y < hit->y &&
-                (int64_t)cursor_x >= (int64_t)hit->x + hit->width - 36 &&
-                (int64_t)cursor_x < (int64_t)hit->x + hit->width - 22)
-            {
-                gui_window_minimize(hit);
-                return;
-            }
-            if (cursor_y < hit->y &&
-                (int64_t)cursor_x >= (int64_t)hit->x + hit->width - 20)
-            {
-                gui_event_t close_event = { GUI_EVENT_CLOSE, 0, 0, 0, 0, 0, 0 };
-                gui_window_dispatch(hit, &close_event);
-                return;
-            }
             if (cursor_y < hit->y)
-                drag_window = hit;
-            else if ((int64_t)cursor_x >= (int64_t)hit->x + hit->width - 18 &&
-                     (int64_t)cursor_y >= (int64_t)hit->y + hit->height - 18)
             {
-                resize_window = hit;
-                resize_width = (int)hit->width;
-                resize_height = (int)hit->height;
+                /* Title bar buttons, left to right: minimize, maximize,
+                 * close (12px wide each, drawn at width-48/-32/-16). */
+                if (rel_x >= (int64_t)hit->width - 48 &&
+                    rel_x < (int64_t)hit->width - 36)
+                {
+                    gui_window_minimize(hit);
+                    return;
+                }
+                if (rel_x >= (int64_t)hit->width - 32 &&
+                    rel_x < (int64_t)hit->width - 20)
+                {
+                    gui_window_toggle_maximize(hit);
+                    last_title_window = NULL;
+                    return;
+                }
+                if (rel_x >= (int64_t)hit->width - 16)
+                {
+                    gui_event_t close_event = { GUI_EVENT_CLOSE, 0, 0, 0, 0, 0, 0 };
+                    gui_window_dispatch(hit, &close_event);
+                    return;
+                }
+                /* Double-click anywhere else on the title bar toggles
+                 * maximize, like the button. */
+                uint64_t now = get_ticks();
+                if (last_title_window == hit && last_title_window->id != 0 &&
+                    now - last_title_tick <= WINDOW_DOUBLE_CLICK_TICKS)
+                {
+                    last_title_window = NULL;
+                    gui_window_toggle_maximize(hit);
+                    return;
+                }
+                last_title_window = hit;
+                last_title_tick = now;
+                if (!hit->maximized)
+                    drag_window = hit;
+            }
+            else if (!hit->maximized)
+            {
+                /* Resize from the right edge (width), bottom edge
+                 * (height) or bottom-right corner (both). The new size
+                 * is applied on mouse-up; the outline shows it live. */
+                int near_right = rel_x >= (int64_t)hit->width - WINDOW_RESIZE_EDGE;
+                int near_bottom = rel_y >= (int64_t)hit->height - WINDOW_RESIZE_EDGE;
+                if (near_right || near_bottom)
+                {
+                    resize_window = hit;
+                    resize_axes = (near_right ? 1 : 0) | (near_bottom ? 2 : 0);
+                    resize_width = (int)hit->width;
+                    resize_height = (int)hit->height;
+                }
             }
         }
     }
@@ -470,15 +543,40 @@ void gui_compositor_dispatch(const gui_event_t *event)
                             add_coordinate(drag_window->y, event->y));
         if (resize_window && resize_window->id != 0)
         {
-            resize_width = clamp_resize_dimension(add_coordinate(resize_width, event->x),
-                                                  resize_window->min_width);
-            resize_height = clamp_resize_dimension(add_coordinate(resize_height, event->y),
-                                                   resize_window->min_height);
+            if (resize_axes & 1)
+                resize_width = clamp_resize_dimension(add_coordinate(resize_width, event->x),
+                                                      resize_window->min_width);
+            if (resize_axes & 2)
+                resize_height = clamp_resize_dimension(add_coordinate(resize_height, event->y),
+                                                       resize_window->min_height);
         }
-        if (resize_window && resize_window->id != 0)
+        if (resize_window && resize_window->id != 0 && !resize_window->maximized)
             gui_window_resize(resize_window, (uint32_t)resize_width, (uint32_t)resize_height);
         drag_window = NULL;
         resize_window = NULL;
+        resize_axes = 0;
+    }
+    /* Global keyboard shortcuts (work no matter which window is focused):
+     * F11  tile side by side   - stack Terminal + Files / Browser
+     * F12  tile top to bottom  - stack Terminal above/below Files
+     * F10  cascade windows     - restores overlapping cascade layout */
+    if (event && event->type == GUI_EVENT_KEY_DOWN)
+    {
+        if (event->code == GUI_KEY_F11)
+        {
+            gui_window_arrange_tile_side_by_side();
+            return;
+        }
+        if (event->code == GUI_KEY_F12)
+        {
+            gui_window_arrange_tile_top_bottom();
+            return;
+        }
+        if (event->code == GUI_KEY_F10)
+        {
+            gui_window_arrange_cascade();
+            return;
+        }
     }
     for (size_t i = 0; i < count; ++i)
     {

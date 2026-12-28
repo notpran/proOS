@@ -966,6 +966,16 @@ int pmd_package_enumerate(const char *volume_mount,
     return 0;
 }
 
+static int package_starts_with(const char *text, const char *prefix)
+{
+    while (*prefix)
+    {
+        if (*text++ != *prefix++)
+            return 0;
+    }
+    return 1;
+}
+
 int pmd_package_launch(const char *entry_path)
 {
     uint8_t *image;
@@ -985,7 +995,39 @@ int pmd_package_launch(const char *entry_path)
         kfree(image);
         return -1;
     }
-    pid = process_create_pmd(image, (size_t)length);
+    /* Window title from the bundle folder in the path, e.g.
+     * /Volumes/Disk0/BROWSER.PMD/BIN/BROWSER.ELF -> "BROWSER.PMD",
+     * or .../Apps/browser/VERSIONS/V1/BIN/BROWSER.ELF -> file stem. */
+    {
+        char title[40];
+        const char *begin = entry_path;
+        const char *cursor = entry_path;
+        const char *segment = entry_path;
+        title[0] = '\0';
+        while (*cursor)
+        {
+            if (*cursor == '/')
+            {
+                const char *next = cursor + 1;
+                if (package_starts_with(next, "BIN/") && cursor > entry_path)
+                {
+                    size_t n = 0;
+                    while (segment + n < cursor && n + 1u < sizeof(title))
+                    {
+                        title[n] = segment[n];
+                        ++n;
+                    }
+                    title[n] = '\0';
+                    break;
+                }
+                segment = next;
+            }
+            ++cursor;
+        }
+        (void)begin;
+        pid = process_create_pmd_named(image, (size_t)length,
+                                       title[0] ? title : "PMD app");
+    }
     kfree(image);
     return pid < 0 ? -1 : 0;
 }

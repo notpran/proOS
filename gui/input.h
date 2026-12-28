@@ -43,6 +43,8 @@ typedef struct
 #define GUI_KEY_F2 0x89u
 #define GUI_KEY_F10 0x8Au
 #define GUI_KEY_F1 0x8Bu
+#define GUI_KEY_F11 0x8Cu
+#define GUI_KEY_F12 0x8Du
 #define GUI_KEY_ESCAPE 0x01u
 
 #endif

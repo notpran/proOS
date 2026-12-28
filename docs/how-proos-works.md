@@ -63,6 +63,11 @@ Apps in Ring 3 cannot call VFS directly; they use syscalls
 | `pmd_file_list` (30) | list a folder | any path starting with `/`, no `..` |
 | `pmd_file_mkdir` (31) | make a folder | same as write |
 
+These numbers must also be in the Ring-3 allowlist in
+`syscall_invoke` (`kernel/syscall.c`); listing/mkdir were missing there,
+so every PMD app folder listing returned -1 and the file manager showed
+empty folders everywhere, even though kernel `ls` worked.
+
 So the file manager (`apps/files.c`) *reads* anywhere — that is how it
 shows Disk0 — but can only *create folders* under `/Users/`, `/Temp/` and
 `/Volumes/`.

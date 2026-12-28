@@ -922,22 +922,41 @@ int process_create_kernel(void (*entry)(void), size_t stack_size)
 
 int process_create_pmd(const void *image, size_t image_size)
 {
-	if (terminal_input_active() || gui_terminal_open() < 0)
+	return process_create_pmd_named(image, image_size, "PMD app");
+}
+
+int process_create_pmd_named(const void *image, size_t image_size, const char *title)
+{
+	/* Reserve this app's own terminal window first. PMD apps used to
+	 * borrow the shell terminal (one at a time), so opening Files
+	 * replaced the Terminal and opening Browser while another app ran
+	 * failed silently. Now up to TERMINAL_MAX_PMD_SESSIONS apps run
+	 * stacked in their own windows. */
+	int session = terminal_pmd_session_reserve(title);
+	if (session < 0)
+	{
+		klog_error("pmd: no free terminal window for app");
 		return -1;
+	}
 
 	struct paging_address_space address_space = { 0 };
 	struct pmd_loaded_image *loaded =
 		(struct pmd_loaded_image *)kalloc(sizeof(*loaded));
 	if (!loaded)
+	{
+		terminal_pmd_session_cancel(session);
 		return -1;
+	}
 
 	if (paging_address_space_create(&address_space) < 0)
 	{
+		terminal_pmd_session_cancel(session);
 		kfree(loaded);
 		return -1;
 	}
 	if (pmd_load_elf32(image, image_size, &address_space, loaded) < 0)
 	{
+		terminal_pmd_session_cancel(session);
 		paging_address_space_destroy(&address_space);
 		kfree(loaded);
 		return -1;
@@ -957,17 +976,23 @@ int process_create_pmd(const void *image, size_t image_size)
 		proc_exec->native_user_mode = 1;
 		address_space.page_directory = NULL;
 		address_space.user_page_table = NULL;
-		terminal_input_claim(pid);
-		debug_publish_task_list();
 	}
 	__asm__ __volatile__("pushl %0; popfl" : : "r"(flags) : "memory");
 
 	if (!proc_exec)
 	{
+		terminal_pmd_session_cancel(session);
 		pmd_unload_elf32(&address_space, loaded);
 		paging_address_space_destroy(&address_space);
 		kfree(loaded);
+		return -1;
 	}
+	/* Give the app its window and key queue. If the window cannot be
+	 * created the app will exit on its first tty read (-1), which is
+	 * reported here rather than hanging. */
+	if (terminal_pmd_session_attach(session, pid) < 0)
+		klog_error("pmd: could not create app terminal window");
+	debug_publish_task_list();
 	return pid;
 }
 

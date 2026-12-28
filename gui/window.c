@@ -1,6 +1,7 @@
 #include "window.h"
 
 #include "compositor.h"
+#include "shell.h" /* GUI_SHELL_MENU_HEIGHT / GUI_SHELL_DOCK_HEIGHT */
 #include "memory.h"
 
 static gui_window_t windows[GUI_MAX_WINDOWS];
@@ -104,6 +105,11 @@ gui_window_t *gui_window_create(pid_t owner_pid, int x, int y, uint32_t width, u
         windows[i].visible = 0;
         windows[i].focused = 0;
         windows[i].minimized = 0;
+        windows[i].maximized = 0;
+        windows[i].prev_x = x;
+        windows[i].prev_y = y;
+        windows[i].prev_width = width;
+        windows[i].prev_height = height;
         windows[i].opacity = 255;
         windows[i].title = "Window";
         windows[i].surface = surface;
@@ -124,6 +130,7 @@ void gui_window_destroy(gui_window_t *window)
         window->focused = 0;
     window->visible = 0;
     window->minimized = 0;
+    window->maximized = 0;
     window->handler = NULL;
     window->title = NULL;
     window->focused = 0;
@@ -229,6 +236,269 @@ void gui_window_restore(gui_window_t *window)
             gui_window_focus(window);
         gui_compositor_request_redraw();
     }
+}
+
+/* ---- window management ---------------------------------------------------
+ * Work area = screen below the menu bar and above the dock strip:
+ * windows arranged or maximized by the functions below stay inside it,
+ * so the dock and clock always remain visible/reachable. */
+
+static void work_area(int *x, int *y, uint32_t *width, uint32_t *height)
+{
+    const framebuffer_t *framebuffer = gfx_framebuffer();
+    *x = 0;
+    *y = GUI_SHELL_MENU_HEIGHT;
+    *width = framebuffer ? framebuffer->width : 800u;
+    *height = framebuffer ? framebuffer->height : 600u;
+    if (*height > (uint32_t)(GUI_SHELL_MENU_HEIGHT + GUI_SHELL_DOCK_HEIGHT))
+        *height -= (uint32_t)(GUI_SHELL_MENU_HEIGHT + GUI_SHELL_DOCK_HEIGHT);
+    else if (*height > (uint32_t)GUI_SHELL_MENU_HEIGHT)
+        *height -= (uint32_t)GUI_SHELL_MENU_HEIGHT;
+    else
+        *height = 1u;
+}
+
+/* All live windows sorted back-to-front (lowest z first). Returns count. */
+static size_t collect_by_z(gui_window_t **out, size_t max_windows, int visible_only)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < GUI_MAX_WINDOWS && count < max_windows; ++i)
+    {
+        if (windows[i].id == 0)
+            continue;
+        if (visible_only && (!windows[i].visible || windows[i].minimized))
+            continue;
+        size_t pos = count++;
+        while (pos > 0 && out[pos - 1u]->z_order > windows[i].z_order)
+        {
+            out[pos] = out[pos - 1u];
+            --pos;
+        }
+        out[pos] = &windows[i];
+    }
+    return count;
+}
+
+/* Rewrite z_orders 1..n in the given back-to-front order. */
+static void apply_z_order(gui_window_t **ordered, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+        ordered[i]->z_order = (uint32_t)i + 1u;
+    next_z_order = (uint32_t)count;
+    gui_compositor_request_redraw();
+}
+
+gui_window_t *gui_window_focused(void)
+{
+    for (size_t i = 0; i < GUI_MAX_WINDOWS; ++i)
+        if (windows[i].id != 0 && windows[i].focused)
+            return &windows[i];
+    return NULL;
+}
+
+/* Move a window above all others (without taking keyboard focus). */
+void gui_window_raise(gui_window_t *window)
+{
+    gui_window_t *ordered[GUI_MAX_WINDOWS];
+    size_t count;
+    size_t pos = 0;
+    if (!window || window->id == 0)
+        return;
+    count = collect_by_z(ordered, GUI_MAX_WINDOWS, 0);
+    for (size_t i = 0; i < count; ++i)
+        if (ordered[i] == window)
+        {
+            pos = i;
+            break;
+        }
+    for (size_t i = pos; i + 1u < count; ++i)
+        ordered[i] = ordered[i + 1u];
+    ordered[count - 1u] = window;
+    apply_z_order(ordered, count);
+}
+
+/* Move a window below all others (it keeps keyboard focus if it had it). */
+void gui_window_lower(gui_window_t *window)
+{
+    gui_window_t *ordered[GUI_MAX_WINDOWS];
+    size_t count;
+    size_t pos = 0;
+    if (!window || window->id == 0)
+        return;
+    count = collect_by_z(ordered, GUI_MAX_WINDOWS, 0);
+    for (size_t i = 0; i < count; ++i)
+        if (ordered[i] == window)
+        {
+            pos = i;
+            break;
+        }
+    for (size_t i = pos; i > 0; --i)
+        ordered[i] = ordered[i - 1u];
+    ordered[0] = window;
+    apply_z_order(ordered, count);
+}
+
+/* Maximize fills the work area; toggling again restores the exact rect
+ * the window had before (saved below on the way in). */
+void gui_window_toggle_maximize(gui_window_t *window)
+{
+    int wx;
+    int wy;
+    uint32_t ww;
+    uint32_t wh;
+    if (!window || window->id == 0)
+        return;
+    work_area(&wx, &wy, &ww, &wh);
+    if (!window->maximized)
+    {
+        window->prev_x = window->x;
+        window->prev_y = window->y;
+        window->prev_width = window->width;
+        window->prev_height = window->height;
+        window->maximized = 1;
+        gui_window_resize(window, ww, wh);
+        gui_window_move(window, wx, wy);
+    }
+    else
+    {
+        window->maximized = 0;
+        gui_window_resize(window, window->prev_width, window->prev_height);
+        gui_window_move(window, window->prev_x, window->prev_y);
+    }
+    gui_compositor_request_redraw();
+}
+
+/* Un-maximize a window in place (stays at its current size) so arrange
+ * operations can move/size it freely from its restored rect. */
+static void unmaximize(gui_window_t *window)
+{
+    if (!window->maximized)
+        return;
+    window->maximized = 0;
+    gui_window_resize(window, window->prev_width, window->prev_height);
+    gui_window_move(window, window->prev_x, window->prev_y);
+}
+
+/* Cascade: keep sizes, step each window down-right so every title bar
+ * stays clickable, wrapping before a window would leave the work area. */
+void gui_window_arrange_cascade(void)
+{
+    gui_window_t *ordered[GUI_MAX_WINDOWS];
+    size_t count = collect_by_z(ordered, GUI_MAX_WINDOWS, 1);
+    int wx;
+    int wy;
+    uint32_t ww;
+    uint32_t wh;
+    int step = 0;
+    work_area(&wx, &wy, &ww, &wh);
+    for (size_t i = 0; i < count; ++i)
+    {
+        gui_window_t *window = ordered[i];
+        int x = wx + 8 + step * 24;
+        int y = wy + 8 + step * 24;
+        unmaximize(window);
+        if (x + (int)window->min_width > wx + (int)ww ||
+            y + (int)window->min_height > wy + (int)wh)
+        {
+            step = 0;
+            x = wx + 8;
+            y = wy + 8;
+        }
+        if ((uint32_t)(x - wx) + window->width > ww)
+            gui_window_resize(window, ww - (uint32_t)(x - wx), window->height);
+        if ((uint32_t)(y - wy) + window->height > wh)
+            gui_window_resize(window, window->width, wh - (uint32_t)(y - wy));
+        gui_window_move(window, x, y);
+        gui_window_raise(window);
+        ++step;
+    }
+    gui_compositor_request_redraw();
+}
+
+/* Tile side by side: one full-height column per window. */
+void gui_window_arrange_tile_side_by_side(void)
+{
+    gui_window_t *ordered[GUI_MAX_WINDOWS];
+    size_t count = collect_by_z(ordered, GUI_MAX_WINDOWS, 1);
+    int wx;
+    int wy;
+    uint32_t ww;
+    uint32_t wh;
+    if (count == 0)
+        return;
+    work_area(&wx, &wy, &ww, &wh);
+    for (size_t i = 0; i < count; ++i)
+    {
+        gui_window_t *window = ordered[i];
+        uint32_t col_w = ww / (uint32_t)count;
+        uint32_t this_w = (i + 1u == count) ? ww - col_w * (uint32_t)i : col_w;
+        unmaximize(window);
+        gui_window_resize(window, this_w, wh);
+        gui_window_move(window, wx + (int)(col_w * (uint32_t)i), wy);
+    }
+    if (count > 0 && ordered[count - 1u])
+        gui_window_focus(ordered[count - 1u]);
+    gui_compositor_request_redraw();
+}
+
+/* Tile top to bottom: one full-width row per window. */
+void gui_window_arrange_tile_top_bottom(void)
+{
+    gui_window_t *ordered[GUI_MAX_WINDOWS];
+    size_t count = collect_by_z(ordered, GUI_MAX_WINDOWS, 1);
+    int wx;
+    int wy;
+    uint32_t ww;
+    uint32_t wh;
+    if (count == 0)
+        return;
+    work_area(&wx, &wy, &ww, &wh);
+    for (size_t i = 0; i < count; ++i)
+    {
+        gui_window_t *window = ordered[i];
+        uint32_t row_h = wh / (uint32_t)count;
+        uint32_t this_h = (i + 1u == count) ? wh - row_h * (uint32_t)i : row_h;
+        unmaximize(window);
+        gui_window_resize(window, ww, this_h);
+        gui_window_move(window, wx, wy + (int)(row_h * (uint32_t)i));
+    }
+    if (count > 0 && ordered[count - 1u])
+        gui_window_focus(ordered[count - 1u]);
+    gui_compositor_request_redraw();
+}
+
+/* Cycle focus to the next visible, non-minimized window (Alt-Tab style). */
+int gui_window_focus_next(void)
+{
+    gui_window_t *ordered[GUI_MAX_WINDOWS];
+    size_t count = collect_by_z(ordered, GUI_MAX_WINDOWS, 1);
+    if (count == 0)
+        return 0;
+    /* Find the currently focused window in z-order. */
+    size_t focused_index = (size_t)-1;
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (ordered[i]->focused)
+        {
+            focused_index = i;
+            break;
+        }
+    }
+    /* Move to the next window, wrapping around. Skip minimized ones. */
+    size_t start = (focused_index == (size_t)-1) ? 0 : focused_index + 1u;
+    for (size_t offset = 0; offset < count; ++offset)
+    {
+        size_t idx = (start + offset) % count;
+        gui_window_t *candidate = ordered[idx];
+        if (candidate->visible && !candidate->minimized)
+        {
+            gui_window_focus(candidate);
+            gui_window_raise(candidate);
+            gui_compositor_request_redraw();
+            return 1;
+        }
+    }
+    return 0;
 }
 
 void gui_window_dispatch(gui_window_t *window, const gui_event_t *event)
