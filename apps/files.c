@@ -14,6 +14,9 @@
  *   j / k in file view scroll the opened file's text
  *   h / Left   go to parent directory
  *   n          new directory (inside /Users/ or /Temp/)
+ *   a          new empty file in the current folder
+ *   x          delete the selected item (press x twice to confirm)
+ *   g          open a path (absolute or relative to the current folder)
  *   r          refresh
  *   /          jump to /
  *   u          jump to /Users
@@ -29,11 +32,12 @@
 #define FM_PREVIEW_CAP 2048u
 #define FM_MAX_ENTRIES 48u
 #define FM_NAME_CAP 32u
-#define FM_VIEW_ROWS 16u
+#define FM_VIEW_ROWS 21u
 
-#define COL_PARENT 14u
-#define COL_CUR 21u
-#define COL_PREV 25u
+#define COL_PARENT 16u
+#define COL_CUR 24u
+#define COL_PREV 28u
+#define FM_TABLE_WIDTH (COL_PARENT + COL_CUR + COL_PREV + 2u)
 
 struct fm_entry
 {
@@ -57,8 +61,13 @@ static uint32_t cur_sel;
 static uint32_t cur_scroll;
 static int viewing_file;
 static uint32_t view_scroll; /* first preview line shown in file view */
-static int input_mkdir;
+#define FM_INPUT_NONE 0
+#define FM_INPUT_MKDIR 1
+#define FM_INPUT_NEWFILE 2
+#define FM_INPUT_GOTO 3
+static int input_mode;
 static uint32_t input_len;
+static int delete_confirm;
 static const char *status_msg = "Ready";
 
 static uint32_t str_len(const char *s)
@@ -328,7 +337,7 @@ static void render_file_view(void)
     frame_push_str(&pos, "FILES VIEW: ");
     frame_push_str(&pos, tmp_path);
     frame_push_str(&pos, "\n");
-    for (uint32_t i = 0; i < 62u; ++i)
+    for (uint32_t i = 0; i < FM_TABLE_WIDTH; ++i)
         frame_push_char(&pos, '-');
     frame_push_char(&pos, '\n');
 
@@ -339,7 +348,7 @@ static void render_file_view(void)
         frame_push_str(&pos, line);
         frame_push_char(&pos, '\n');
     }
-    for (uint32_t i = 0; i < 62u; ++i)
+    for (uint32_t i = 0; i < FM_TABLE_WIDTH; ++i)
         frame_push_char(&pos, '-');
     frame_push_str(&pos, "\n[j/k] scroll  [Esc/h/q] back to directory\n");
     frame_buf[pos] = '\0';
@@ -355,8 +364,8 @@ static void render(void)
         return;
     }
     uint32_t pos = 0;
-    frame_push_str(&pos, "YAZI-FM  ");
-    frame_push_pad(&pos, cur_path, 42u);
+    frame_push_str(&pos, "Files  ");
+    frame_push_pad(&pos, cur_path, 52u);
     frame_push_str(&pos, " [");
     frame_push_u32(&pos, cur_count);
     frame_push_str(&pos, "]\n");
@@ -368,6 +377,12 @@ static void render(void)
     frame_push_char(&pos, '+');
     for (uint32_t i = 0; i < COL_PREV; ++i)
         frame_push_char(&pos, '-');
+    frame_push_char(&pos, '\n');
+    frame_push_pad(&pos, "PARENT", COL_PARENT);
+    frame_push_char(&pos, '|');
+    frame_push_pad(&pos, "CURRENT", COL_CUR);
+    frame_push_char(&pos, '|');
+    frame_push_pad(&pos, "PREVIEW", COL_PREV);
     frame_push_char(&pos, '\n');
 
     char p_text[COL_PARENT + 1u];
@@ -409,20 +424,23 @@ static void render(void)
         frame_push_char(&pos, '\n');
     }
 
-    for (uint32_t i = 0; i < 62u; ++i)
+    for (uint32_t i = 0; i < FM_TABLE_WIDTH; ++i)
         frame_push_char(&pos, '-');
     frame_push_char(&pos, '\n');
 
-    if (input_mkdir)
+    if (input_mode != FM_INPUT_NONE)
     {
-        frame_push_str(&pos, "mkdir> ");
+        const char *prompt = input_mode == FM_INPUT_MKDIR ? "mkdir> "
+                            : input_mode == FM_INPUT_NEWFILE ? "new file> "
+                            : "open path> ";
+        frame_push_str(&pos, prompt);
         frame_push_str(&pos, input_buf);
         frame_push_str(&pos, "_\n");
     }
     else
     {
         frame_push_str(&pos, status_msg);
-        frame_push_str(&pos, " | j/k l/h n:dir u:usr v:dsk q:exit\n");
+        frame_push_str(&pos, " | j/k l/h n:dir a:new x:del g:go u/v/t/d q:exit\n");
     }
     frame_buf[pos] = '\0';
     pmd_tty_clear();
@@ -457,11 +475,12 @@ int main(void)
         char ch = (char)ev.ch;
         uint32_t code = ev.code;
 
-        if (input_mkdir)
+        if (input_mode != FM_INPUT_NONE)
         {
+            int mode = input_mode;
             if (code == PMD_KEY_ESCAPE)
             {
-                input_mkdir = 0;
+                input_mode = FM_INPUT_NONE;
                 input_len = 0;
                 input_buf[0] = '\0';
                 status_msg = "Canceled";
@@ -469,18 +488,47 @@ int main(void)
             else if (ch == '\r' || ch == '\n')
             {
                 input_buf[input_len] = '\0';
+                input_mode = FM_INPUT_NONE;
                 if (input_len > 0)
                 {
-                    join_path(cur_path, input_buf, tmp_path, sizeof(tmp_path));
-                    if (pmd_file_mkdir(tmp_path) == 0)
-                        status_msg = "Dir created";
+                    if (mode == FM_INPUT_MKDIR)
+                    {
+                        join_path(cur_path, input_buf, tmp_path, sizeof(tmp_path));
+                        if (pmd_file_mkdir(tmp_path) == 0)
+                        {
+                            status_msg = "Dir created";
+                            reload_dir();
+                        }
+                        else
+                            status_msg = "mkdir failed (use /Users)";
+                    }
+                    else if (mode == FM_INPUT_NEWFILE)
+                    {
+                        join_path(cur_path, input_buf, tmp_path, sizeof(tmp_path));
+                        if (pmd_file_write(tmp_path, "", 0u) >= 0)
+                        {
+                            status_msg = "File created";
+                            reload_dir();
+                        }
+                        else
+                            status_msg = "new file failed";
+                    }
                     else
-                        status_msg = "mkdir failed (use /Users)";
+                    {
+                        char target[FM_PATH_CAP];
+                        if (input_buf[0] == '/')
+                            str_copy(target, sizeof(target), input_buf);
+                        else
+                            join_path(cur_path, input_buf, target, sizeof(target));
+                        input_len = 0;
+                        input_buf[0] = '\0';
+                        jump_to(target);
+                        render();
+                        continue;
+                    }
                 }
-                input_mkdir = 0;
                 input_len = 0;
                 input_buf[0] = '\0';
-                reload_dir();
             }
             else if ((ch == '\b' || ch == 0x7F) && input_len > 0)
             {
@@ -529,6 +577,34 @@ int main(void)
             continue;
         }
 
+        {
+            int confirm_delete = delete_confirm;
+            delete_confirm = 0;
+            if (ch == 'x')
+            {
+                if (cur_count == 0 || cur_sel >= cur_count)
+                    status_msg = "Nothing to delete";
+                else if (!confirm_delete)
+                {
+                    delete_confirm = 1;
+                    status_msg = "Press x again to delete";
+                }
+                else
+                {
+                    join_path(cur_path, cur_entries[cur_sel].name, tmp_path, sizeof(tmp_path));
+                    if (pmd_file_remove(tmp_path) == 0)
+                    {
+                        status_msg = "Deleted";
+                        reload_dir();
+                    }
+                    else
+                        status_msg = "Delete failed";
+                }
+                render();
+                continue;
+            }
+        }
+
         if (ch == 'q' || code == PMD_KEY_ESCAPE)
             pmd_exit(0);
         else if (ch == 'j' || code == PMD_KEY_ARROW_DOWN)
@@ -572,7 +648,19 @@ int main(void)
         }
         else if (ch == 'n')
         {
-            input_mkdir = 1;
+            input_mode = FM_INPUT_MKDIR;
+            input_len = 0;
+            input_buf[0] = '\0';
+        }
+        else if (ch == 'a')
+        {
+            input_mode = FM_INPUT_NEWFILE;
+            input_len = 0;
+            input_buf[0] = '\0';
+        }
+        else if (ch == 'g')
+        {
+            input_mode = FM_INPUT_GOTO;
             input_len = 0;
             input_buf[0] = '\0';
         }

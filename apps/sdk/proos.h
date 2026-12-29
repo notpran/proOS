@@ -20,7 +20,8 @@ enum pmd_syscall_number
     PMD_SYS_PACKAGE_INSTALL = 28,
     PMD_SYS_PACKAGE_UPDATE = 29,
     PMD_SYS_FILE_LIST = 30,
-    PMD_SYS_FILE_MKDIR = 31
+    PMD_SYS_FILE_MKDIR = 31,
+    PMD_SYS_FILE_REMOVE = 35
 };
 
 #define PMD_KEY_ARROW_UP 0x80u
@@ -141,6 +142,12 @@ static inline int32_t pmd_file_list(const char *path, char *buffer,
 static inline int32_t pmd_file_mkdir(const char *path)
 {
     return pmd_syscall(PMD_SYS_FILE_MKDIR, 1,
+                       (uint32_t)(uintptr_t)path, 0);
+}
+
+static inline int32_t pmd_file_remove(const char *path)
+{
+    return pmd_syscall(PMD_SYS_FILE_REMOVE, 1,
                        (uint32_t)(uintptr_t)path, 0);
 }
 

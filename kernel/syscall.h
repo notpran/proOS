@@ -38,7 +38,8 @@ enum syscall_number
     SYS_PMD_PACKAGE_UPDATE = 29,
     SYS_PMD_FILE_LIST = 30,
     SYS_PMD_FILE_MKDIR = 31,
-    SYS_DYNAMIC_BASE = 32
+    SYS_DYNAMIC_BASE = 32,
+    SYS_PMD_FILE_REMOVE = 35
 };
 
 #define SYSCALL_MAX_ARGS 4
