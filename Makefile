@@ -209,7 +209,7 @@ $(EMBEDDED_FONT_OBJ): $(EMBEDDED_FONT) | $(BUILD_DIR)
 	$(OBJCOPY) -I binary -O elf32-i386 -B i386 --rename-section .data=.rodata,alloc,load,readonly,data,contents $< $@
 endif
 
-.PHONY: all clean run-qemu run-qemu-virtio run-qemu-virtio-serial run-debug run-debug-virtio run-gdb gdb qemu-test iso app FORCE
+.PHONY: all clean run-qemu run-qemu-virtio run-qemu-virtio-serial run-debug run-debug-virtio run-gdb gdb qemu-test test iso app FORCE
  
 all: $(DISK_IMG)
 
@@ -367,6 +367,14 @@ gdb: $(KERNEL_ELF)
 
 qemu-test: $(DISK_IMG)
 	python3 tools/qemu_test.py $(DISK_IMG)
+
+# Host-side unit tests with AddressSanitizer and UndefinedBehaviorSanitizer.
+TEST_CFLAGS := -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -Ikernel
+test: $(BUILD_DIR)/test_memory
+	./$(BUILD_DIR)/test_memory
+
+$(BUILD_DIR)/test_memory: tests/test_memory.c tests/test_framework.h kernel/memory.c kernel/memory.h | $(BUILD_DIR)
+	$(HOST_CC) $(TEST_CFLAGS) -DHEAP_SIZE_BYTES='(4u * 1024u * 1024u)' tests/test_memory.c kernel/memory.c -o $@
 
 clean:
 	rm -rf $(BUILD_DIR)
