@@ -623,6 +623,15 @@ static void render_page(void)
         append_ch(frame_buf, &pos, sizeof(frame_buf), '-');
     append_ch(frame_buf, &pos, sizeof(frame_buf), '\n');
 
+    /* Keep the view inside the page: count lines and clamp scroll_row. */
+    uint32_t total_lines = 1u;
+    for (uint32_t n = 0; text_buf[n]; ++n)
+        if (text_buf[n] == '\n')
+            ++total_lines;
+    uint32_t max_scroll = total_lines > BR_VIEW_ROWS ? total_lines - BR_VIEW_ROWS : 0u;
+    if (scroll_row > max_scroll)
+        scroll_row = max_scroll;
+
     /* Slice text_buf starting at scroll_row. */
     uint32_t i = 0;
     uint32_t row = 0;
