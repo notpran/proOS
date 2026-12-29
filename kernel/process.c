@@ -944,18 +944,21 @@ int process_create_pmd_named(const void *image, size_t image_size, const char *t
 		(struct pmd_loaded_image *)kalloc(sizeof(*loaded));
 	if (!loaded)
 	{
+		klog_error("pmd: launch: out of memory for loader state");
 		terminal_pmd_session_cancel(session);
 		return -1;
 	}
 
 	if (paging_address_space_create(&address_space) < 0)
 	{
+		klog_error("pmd: launch: address space create failed");
 		terminal_pmd_session_cancel(session);
 		kfree(loaded);
 		return -1;
 	}
 	if (pmd_load_elf32(image, image_size, &address_space, loaded) < 0)
 	{
+		klog_error("pmd: launch: ELF load failed");
 		terminal_pmd_session_cancel(session);
 		paging_address_space_destroy(&address_space);
 		kfree(loaded);
@@ -981,6 +984,7 @@ int process_create_pmd_named(const void *image, size_t image_size, const char *t
 
 	if (!proc_exec)
 	{
+		klog_error("pmd: launch: thread create failed");
 		terminal_pmd_session_cancel(session);
 		pmd_unload_elf32(&address_space, loaded);
 		paging_address_space_destroy(&address_space);
