@@ -379,6 +379,41 @@ static void unmaximize(gui_window_t *window)
     gui_window_move(window, window->prev_x, window->prev_y);
 }
 
+/* Snap a window to the left half, right half, or full work area
+ * (maximize). Dragging a window to a screen edge triggers this. */
+void gui_window_snap(gui_window_t *window, int snap)
+{
+    int wx;
+    int wy;
+    uint32_t ww;
+    uint32_t wh;
+    if (!window || window->id == 0)
+        return;
+    if (snap == GUI_WINDOW_SNAP_MAXIMIZE)
+    {
+        if (!window->maximized)
+            gui_window_toggle_maximize(window);
+        return;
+    }
+    if (snap != GUI_WINDOW_SNAP_LEFT && snap != GUI_WINDOW_SNAP_RIGHT)
+        return;
+    work_area(&wx, &wy, &ww, &wh);
+    unmaximize(window);
+    if (snap == GUI_WINDOW_SNAP_LEFT)
+    {
+        gui_window_resize(window, ww / 2u, wh);
+        gui_window_move(window, wx, wy);
+    }
+    else
+    {
+        uint32_t half = ww / 2u;
+        gui_window_resize(window, ww - half, wh);
+        gui_window_move(window, wx + (int)half, wy);
+    }
+    gui_window_raise(window);
+    gui_compositor_request_redraw();
+}
+
 /* Cascade: keep sizes, step each window down-right so every title bar
  * stays clickable, wrapping before a window would leave the work area. */
 void gui_window_arrange_cascade(void)

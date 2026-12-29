@@ -2,6 +2,7 @@
 
 #include "compositor.h"
 #include "fb_font.h"
+#include "theme.h"
 
 #include <limits.h>
 
@@ -24,8 +25,8 @@ void gui_ui_init(gui_ui_t *ui, gfx_surface_t *surface)
     if (!ui)
         return;
     ui->surface = surface;
-    ui->foreground = 0x00FFFFFFu;
-    ui->background = 0x00000000u;
+    ui->foreground = THEME_WHITE;
+    ui->background = THEME_BLACK;
     ui->character_spacing = 0;
     ui->line_spacing = 0;
     ui->clip_x = 0;
@@ -218,11 +219,16 @@ void gui_ui_draw_line(gui_ui_t *ui, int x0, int y0, int x1, int y1, uint32_t col
     }
 }
 
+const uint8_t *gui_theme_glyph(unsigned char value)
+{
+    if (value < 32u || value > 127u)
+        value = '?';
+    return font8x8_basic[value - 32u];
+}
+
 static const uint8_t *glyph_for(unsigned char value)
 {
-    if (value < 32 || value > 127)
-        value = '?';
-    return font8x8_basic[value - 32];
+    return gui_theme_glyph(value);
 }
 
 static int64_t multiply_divide(int64_t value, int64_t multiplier, int64_t divisor)
@@ -251,15 +257,36 @@ static int64_t multiply_divide(int64_t value, int64_t multiplier, int64_t diviso
 
 static void draw_glyph(gui_ui_t *ui, int x, int y, unsigned char value)
 {
+    /* Write the 8x8 cells directly into the surface. The old path went
+     * through gui_ui_fill_rect for every pixel (64 clipped fill calls per
+     * character), which made terminal apps such as Files crawl. */
     const uint8_t *glyph = glyph_for(value);
-    gui_ui_fill_rect(ui, x, y, GUI_UI_GLYPH_WIDTH, GUI_UI_GLYPH_HEIGHT, ui->background);
+    gfx_surface_t *surface = ui->surface;
+    uint32_t foreground = ui->foreground;
+    uint32_t background = ui->background;
+    int clip_left = ui->clip_x;
+    int clip_top = ui->clip_y;
+    int clip_right = clip_left + ui->clip_width;
+    int clip_bottom = clip_top + ui->clip_height;
+    if (!surface || !surface->pixels || ui->clip_width <= 0 || ui->clip_height <= 0)
+        return;
     for (int row = 0; row < GUI_UI_GLYPH_HEIGHT; ++row)
     {
+        int py = y + row;
+        uint32_t *line;
+        uint8_t bits;
+        if (py < clip_top || py >= clip_bottom ||
+            py < 0 || (uint32_t)py >= surface->height)
+            continue;
+        line = surface->pixels + (size_t)py * surface->stride;
+        bits = glyph[row];
         for (int col = 0; col < GUI_UI_GLYPH_WIDTH; ++col)
         {
-            if (glyph[row] & (uint8_t)(1u << col))
-                gui_ui_fill_rect(ui, clamp_int64((int64_t)x + col),
-                                 clamp_int64((int64_t)y + row), 1, 1, ui->foreground);
+            int px = x + col;
+            if (px < clip_left || px >= clip_right ||
+                px < 0 || (uint32_t)px >= surface->width)
+                continue;
+            line[px] = (bits & (uint8_t)(1u << col)) ? foreground : background;
         }
     }
 }
@@ -348,8 +375,8 @@ void gui_ui_draw_bitmap_1bpp(gui_ui_t *ui, int x, int y, uint32_t width, uint32_
 void gui_ui_draw_button(gui_ui_t *ui, int x, int y, int width, int height,
                         const char *label, int pressed)
 {
-    uint32_t fill = pressed ? 0x00304763u : 0x004B647Du;
-    uint32_t edge = pressed ? 0x007F9BB4u : 0x00D6E2ECu;
+    uint32_t fill = pressed ? THEME_BUTTON_PRESSED : THEME_BUTTON;
+    uint32_t edge = pressed ? THEME_BUTTON_EDGE_DOWN : THEME_BUTTON_EDGE;
     uint32_t old_foreground;
     uint32_t old_background;
     int old_clip_x;
@@ -376,7 +403,7 @@ void gui_ui_draw_button(gui_ui_t *ui, int x, int y, int width, int height,
         int label_y = clamp_int64((int64_t)y + ((int64_t)height - GUI_UI_GLYPH_HEIGHT) / 2);
         gui_ui_set_clip(ui, clamp_int64((int64_t)x + 2), clamp_int64((int64_t)y + 2),
                         width - 4, height - 4);
-        gui_ui_set_colors(ui, 0x00FFFFFFu, fill);
+        gui_ui_set_colors(ui, THEME_WHITE, fill);
         gui_ui_draw_text(ui, label_x, label_y, label, width - 4, height, 0);
     }
     gui_ui_set_colors(ui, old_foreground, old_background);
@@ -384,6 +411,120 @@ void gui_ui_draw_button(gui_ui_t *ui, int x, int y, int width, int height,
     ui->clip_y = old_clip_y;
     ui->clip_width = old_clip_width;
     ui->clip_height = old_clip_height;
+}
+
+/* ---- widget layer ------------------------------------------------------ */
+
+void gui_ui_draw_panel(gui_ui_t *ui, int x, int y, int width, int height,
+                       uint32_t background, uint32_t edge)
+{
+    if (!ui || width <= 0 || height <= 0)
+        return;
+    gui_ui_fill_rect(ui, x, y, width, height, background);
+    gui_ui_draw_rect(ui, x, y, width, height, edge);
+}
+
+void gui_ui_draw_text_field(gui_ui_t *ui, int x, int y, int width, int height,
+                            const char *text, int caret, int focused)
+{
+    int old_clip_x;
+    int old_clip_y;
+    int old_clip_width;
+    int old_clip_height;
+    uint32_t old_foreground;
+    uint32_t old_background;
+    const char *value = text ? text : "";
+    int length = (int)str_len(value);
+    int pad = 6;
+    int cells;
+    int first = 0;
+    int text_y;
+    if (!ui || width <= 2 * pad || height <= 0)
+        return;
+    if (caret < 0)
+        caret = 0;
+    if (caret > length)
+        caret = length;
+    cells = (width - 2 * pad) / THEME_FONT_WIDTH;
+    if (cells < 1)
+        cells = 1;
+    if (caret >= cells)
+        first = caret - cells + 1;
+    if (first > length)
+        first = length;
+    old_clip_x = ui->clip_x;
+    old_clip_y = ui->clip_y;
+    old_clip_width = ui->clip_width;
+    old_clip_height = ui->clip_height;
+    old_foreground = ui->foreground;
+    old_background = ui->background;
+    gui_ui_fill_rect(ui, x, y, width, height, THEME_PANEL_ALT);
+    gui_ui_draw_rect(ui, x, y, width, height,
+                     focused ? THEME_ACCENT : THEME_EDGE);
+    text_y = y + (height - THEME_FONT_HEIGHT) / 2;
+    gui_ui_set_clip(ui, x + pad, y + 2, width - 2 * pad, height - 4);
+    gui_ui_set_colors(ui, THEME_TEXT, THEME_PANEL_ALT);
+    gui_ui_draw_text(ui, x + pad - first * THEME_FONT_WIDTH, text_y, value,
+                     width - pad, height, 0);
+    if (focused)
+    {
+        int caret_x = x + pad + (caret - first) * THEME_FONT_WIDTH;
+        gui_ui_fill_rect(ui, caret_x, y + 4, 2, height - 8, THEME_WARN);
+    }
+    gui_ui_set_colors(ui, old_foreground, old_background);
+    ui->clip_x = old_clip_x;
+    ui->clip_y = old_clip_y;
+    ui->clip_width = old_clip_width;
+    ui->clip_height = old_clip_height;
+}
+
+void gui_ui_draw_list_item(gui_ui_t *ui, int x, int y, int width, int height,
+                           const char *label, const char *detail, int selected,
+                           uint32_t background)
+{
+    uint32_t row_bg = selected ? THEME_SELECTION : background;
+    int label_width = 14 * THEME_FONT_WIDTH;
+    int text_y = y + (height - THEME_FONT_HEIGHT) / 2;
+    if (!ui || width <= 0 || height <= 0)
+        return;
+    if (selected)
+        gui_ui_fill_rect(ui, x, y, width, height, row_bg);
+    gui_ui_set_colors(ui, selected ? THEME_WARN : THEME_ACCENT_GREEN, row_bg);
+    gui_ui_draw_text(ui, x + 6, text_y, label ? label : "",
+                     label_width - 8, height, 0);
+    if (detail && detail[0] && width > label_width + 14)
+    {
+        gui_ui_set_colors(ui, THEME_TEXT_DIM, row_bg);
+        gui_ui_draw_text(ui, x + 6 + label_width, text_y, detail,
+                         width - label_width - 12, height, 0);
+    }
+}
+
+void gui_ui_draw_list(gui_ui_t *ui, int x, int y, int width, int row_height,
+                      const char *const *labels, const char *const *details,
+                      int count, int selected, int visible_rows)
+{
+    int first = 0;
+    if (!ui || !labels || count <= 0 || row_height <= 0 || width <= 4)
+        return;
+    if (visible_rows <= 0 || visible_rows > count)
+        visible_rows = count;
+    if (selected >= visible_rows)
+        first = selected - visible_rows + 1;
+    if (first > count - visible_rows)
+        first = count - visible_rows;
+    if (first < 0)
+        first = 0;
+    gui_ui_draw_panel(ui, x, y, width, visible_rows * row_height + 8,
+                      THEME_PANEL_ALT, THEME_EDGE);
+    for (int row = 0; row < visible_rows && first + row < count; ++row)
+    {
+        int index = first + row;
+        gui_ui_draw_list_item(ui, x + 2, y + 4 + row * row_height, width - 4,
+                              row_height, labels[index],
+                              details ? details[index] : NULL,
+                              index == selected, THEME_PANEL_ALT);
+    }
 }
 
 static size_t str_len(const char *text)
