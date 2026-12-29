@@ -511,6 +511,10 @@ static void ui_bar_text(gfx_surface_t *surface, int x, int y, const char *text,
 #define SHELL_MENU_ITEM_COUNT  11
 #define SHELL_MENU_WIDTH       184
 #define SHELL_MENU_HEIGHT      (SHELL_MENU_ITEM_COUNT * SHELL_MENU_ITEM_HEIGHT + 8)
+#define SHELL_MENU_BUTTON_X 64
+#define SHELL_MENU_BUTTON_Y 3
+#define SHELL_MENU_BUTTON_WIDTH 52
+#define SHELL_MENU_BUTTON_HEIGHT (GUI_SHELL_MENU_HEIGHT - 6)
 
 static int menu_item_at(int cursor_x, int cursor_y)
 {
@@ -533,16 +537,22 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
     if (!surface || !surface->pixels)
         return;
 
-    /* Clean top status bar rendered with the crisp 8x8 bitmap font. */
+    /* Clean top status bar: brand label, one bordered Menu button, and
+     * read-only RAM/clock text. No hidden click targets. */
     gfx_fill_rect(surface, 0, 0, (int)surface->width, GUI_SHELL_MENU_HEIGHT, SHELL_MENU_COLOR);
     gfx_fill_rect(surface, 0, GUI_SHELL_MENU_HEIGHT - 1, (int)surface->width, 1, SHELL_MENU_EDGE);
 
-    if (menu_open)
-        gfx_fill_rect(surface, 4, 2, 52, GUI_SHELL_MENU_HEIGHT - 4, SHELL_MENU_PANEL);
-    ui_bar_text(surface, 10, 8, "proOS", SHELL_MENU_TEXT,
-                menu_open ? SHELL_MENU_PANEL : SHELL_MENU_COLOR);
+    ui_bar_text(surface, 10, 8, "proOS", SHELL_MENU_TEXT, SHELL_MENU_COLOR);
     gfx_fill_rect(surface, 58, 6, 1, GUI_SHELL_MENU_HEIGHT - 12, SHELL_MENU_EDGE);
-    ui_bar_text(surface, 68, 8, "Menu", SHELL_MENU_MUTED, SHELL_MENU_COLOR);
+    gfx_fill_rect(surface, SHELL_MENU_BUTTON_X, SHELL_MENU_BUTTON_Y,
+                  SHELL_MENU_BUTTON_WIDTH, SHELL_MENU_BUTTON_HEIGHT,
+                  menu_open ? SHELL_MENU_PANEL : SHELL_MENU_COLOR);
+    gfx_draw_rect(surface, SHELL_MENU_BUTTON_X, SHELL_MENU_BUTTON_Y,
+                  SHELL_MENU_BUTTON_WIDTH, SHELL_MENU_BUTTON_HEIGHT,
+                  menu_open ? SHELL_MENU_TEXT : SHELL_MENU_EDGE);
+    ui_bar_text(surface, SHELL_MENU_BUTTON_X + 6, 9, "Menu",
+                menu_open ? SHELL_MENU_TEXT : SHELL_MENU_MUTED,
+                menu_open ? SHELL_MENU_PANEL : SHELL_MENU_COLOR);
 
     ticks = get_ticks();
     uint32_t pit_hz = pit_get_frequency();
@@ -709,7 +719,10 @@ int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
         if (choice == 0)
         {
             if (gui_terminal_open() == 0)
-                (void)shell_execute_line("about");
+            {
+                if (gui_terminal_execute("about") < 0)
+                    klog_error("gui: failed to run about in terminal");
+            }
             return 1;
         }
         if (choice == 1)
@@ -774,7 +787,10 @@ int gui_shell_dispatch(const gui_event_t *event, int cursor_x, int cursor_y)
         }
         return choice >= 0 ? 1 : 0;
     }
-    if (cursor_y < GUI_SHELL_MENU_HEIGHT && cursor_x < 108)
+    if (cursor_x >= SHELL_MENU_BUTTON_X &&
+        cursor_x < SHELL_MENU_BUTTON_X + SHELL_MENU_BUTTON_WIDTH &&
+        cursor_y >= SHELL_MENU_BUTTON_Y &&
+        cursor_y < SHELL_MENU_BUTTON_Y + SHELL_MENU_BUTTON_HEIGHT)
     {
         menu_open = 1;
         menu_hover = -1;

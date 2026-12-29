@@ -649,6 +649,27 @@ static void terminal_submit(struct terminal_session *session)
         terminal_render_session(session);
 }
 
+int gui_terminal_execute(const char *command)
+{
+    struct terminal_session *session = shell_session();
+    size_t length = 0;
+    if (!session || !session->used || !session->window || session->window->id == 0)
+        return -1;
+    if (!command)
+        command = "";
+    while (command[length] && length + 1u < sizeof(session->input))
+        ++length;
+    if (command[length] != '\0')
+        return -1;
+    for (size_t i = 0; i < length; ++i)
+        session->input[i] = command[i];
+    session->input[length] = '\0';
+    session->input_length = length;
+    session->history_position = -1;
+    terminal_submit(session);
+    return 0;
+}
+
 static void terminal_history_move(struct terminal_session *session, int direction)
 {
     if (direction < 0)
