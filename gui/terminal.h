@@ -13,6 +13,9 @@ struct terminal_key_event
 
 /* The interactive shell terminal window (session 0). */
 int gui_terminal_open(void);
+/* Run one shell command in the interactive shell terminal and show its
+ * output there (used by menu actions such as "About proOS"). */
+int gui_terminal_execute(const char *command);
 void gui_terminal_refresh(void);
 
 /* Write text to the calling process's terminal: a PMD app writes to its
