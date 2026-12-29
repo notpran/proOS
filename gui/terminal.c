@@ -16,8 +16,8 @@
 #define TERMINAL_OUTPUT_CAPACITY 8192
 #define TERMINAL_INPUT_CAPACITY 256
 #define TERMINAL_HISTORY_CAPACITY 8
-#define TERMINAL_CELL_WIDTH 8
-#define TERMINAL_LINE_HEIGHT 10
+#define TERMINAL_CELL_WIDTH THEME_FONT_WIDTH
+#define TERMINAL_LINE_HEIGHT (THEME_FONT_HEIGHT + 2)
 /* Colours come from the shared theme (gui/theme.h). */
 #define TERMINAL_INK THEME_TEXT_INK
 #define TERMINAL_PROMPT THEME_ACCENT_GREEN
@@ -233,8 +233,8 @@ static void terminal_render_suggestions(struct terminal_session *session,
     if (count > SHELL_SUGGEST_MAX)
         count = SHELL_SUGGEST_MAX;
     panel_width = width - 16;
-    if (panel_width > 360)
-        panel_width = 360;
+    if (panel_width > 540)
+        panel_width = 540;
     panel_height = count * row_height + 8;
     panel_y = input_y - panel_height - 2;
     if (panel_y < 4)
@@ -335,7 +335,7 @@ static void terminal_render_session(struct terminal_session *session)
     width = (int)window->width;
     height = (int)window->height;
     gui_ui_init(&ui, window->surface);
-    gui_ui_set_spacing(&ui, 0, TERMINAL_LINE_HEIGHT - 8);
+    gui_ui_set_spacing(&ui, 0, TERMINAL_LINE_HEIGHT - THEME_FONT_HEIGHT);
     gui_ui_set_colors(&ui, TERMINAL_INK, TERMINAL_BACKGROUND);
     gui_ui_fill_rect(&ui, 0, 0, width, height, TERMINAL_BACKGROUND);
     gui_ui_draw_rect(&ui, 0, 0, width, height, THEME_EDGE);
@@ -389,8 +389,8 @@ static void terminal_render_session(struct terminal_session *session)
     }
     int cursor_x = 8 + (int)(cursor_column * TERMINAL_CELL_WIDTH);
     int cursor_y = input_y + (int)(cursor_row * TERMINAL_LINE_HEIGHT);
-    gui_ui_fill_rect(&ui, cursor_x, cursor_y + 7, TERMINAL_CELL_WIDTH - 1, 2,
-                     TERMINAL_CURSOR);
+    gui_ui_fill_rect(&ui, cursor_x, cursor_y + TERMINAL_LINE_HEIGHT - 5,
+                     TERMINAL_CELL_WIDTH - 1, 3, TERMINAL_CURSOR);
     gui_ui_set_clip(&ui, 8, input_y, width - 16,
                     (int)(input_rows * TERMINAL_LINE_HEIGHT));
     /* Suggestion popup sits above the prompt line; redraw the prompt row on
@@ -410,8 +410,8 @@ static void terminal_render_session(struct terminal_session *session)
     gui_ui_draw_text(&ui, 8 + 2 * TERMINAL_CELL_WIDTH, input_y, session->input,
                      width - 16 - 2 * TERMINAL_CELL_WIDTH,
                      (int)(input_rows * TERMINAL_LINE_HEIGHT), 0);
-    gui_ui_fill_rect(&ui, cursor_x, cursor_y + 7, TERMINAL_CELL_WIDTH - 1, 2,
-                     TERMINAL_CURSOR);
+    gui_ui_fill_rect(&ui, cursor_x, cursor_y + TERMINAL_LINE_HEIGHT - 5,
+                     TERMINAL_CELL_WIDTH - 1, 3, TERMINAL_CURSOR);
     gui_ui_set_clip(&ui, 0, 0, width, height);
     gui_ui_request_redraw(window);
 }
@@ -725,9 +725,9 @@ static gui_window_t *terminal_create_window(pid_t owner_pid, const char *title,
     gui_window_t *window;
     if (!framebuffer)
         return NULL;
-    width = framebuffer->width > 640u ? 640 : (int)framebuffer->width;
-    height = framebuffer->height > 420u ? 420 : (int)framebuffer->height;
-    if (width < 260 || height < 140)
+    width = framebuffer->width > 920u ? 920 : (int)framebuffer->width;
+    height = framebuffer->height > 720u ? 720 : (int)framebuffer->height;
+    if (width < 420 || height < 260)
         return NULL;
     window = gui_window_create(owner_pid,
                                ((int)framebuffer->width - width) / 2 + cascade_steps * 28,
@@ -735,8 +735,8 @@ static gui_window_t *terminal_create_window(pid_t owner_pid, const char *title,
                                (uint32_t)width, (uint32_t)height, NULL);
     if (!window)
         return NULL;
-    window->min_width = 260;
-    window->min_height = 140;
+    window->min_width = 420;
+    window->min_height = 260;
     gui_window_set_title(window, title);
     return window;
 }

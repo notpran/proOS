@@ -27,6 +27,10 @@
 #define CURSOR_BOX_OFF_X (-1)
 #define CURSOR_BOX_OFF_Y 0
 #define CURSOR_BOX_W 12
+
+#define WINDOW_TITLE_BUTTON_SIZE 16
+#define WINDOW_TITLE_BUTTON_GAP 4
+#define WINDOW_TITLE_BUTTON_MARGIN 6
 #define CURSOR_BOX_H 18
 
 static int cursor_x;
@@ -288,51 +292,64 @@ static void render_window_layers(gfx_surface_t *backbuffer)
         if (!selected)
             break;
         rendered[selected_index] = 1;
-        gfx_fill_rect(backbuffer, add_coordinate(selected->x, -1), add_coordinate(selected->y, -20),
-                     (int)selected->width + 2, 20, TITLE_COLOR);
-        gfx_fill_rect(backbuffer, add_coordinate(selected->x, (int)selected->width - 16),
-                     add_coordinate(selected->y, -16), 12, 12, THEME_WINDOW_CLOSE);
-        gfx_fill_rect(backbuffer, add_coordinate(selected->x, (int)selected->width - 32),
-                 add_coordinate(selected->y, -16), 12, 12, MAXIMIZE_COLOR);
-        gfx_fill_rect(backbuffer, add_coordinate(selected->x, (int)selected->width - 48),
-                      add_coordinate(selected->y, -16), 12, 12, MINIMIZE_COLOR);
-        /* Maximize glyph: one square; overlapping pair when maximized
-         * (click again to restore). Drawn in the title-bar colour. */
-        if (selected->maximized)
         {
-            gfx_draw_rect(backbuffer,
-                          add_coordinate(selected->x, (int)selected->width - 29),
-                          add_coordinate(selected->y, -15), 6, 6, TITLE_COLOR);
-            gfx_draw_rect(backbuffer,
-                          add_coordinate(selected->x, (int)selected->width - 32),
-                          add_coordinate(selected->y, -12), 6, 6, TITLE_COLOR);
+            int width = (int)selected->width;
+            int title_top = add_coordinate(selected->y, -GUI_WINDOW_TITLE_HEIGHT);
+            int button_y = add_coordinate(selected->y, -GUI_WINDOW_TITLE_HEIGHT +
+                                                     (GUI_WINDOW_TITLE_HEIGHT - WINDOW_TITLE_BUTTON_SIZE) / 2);
+            int close_x = add_coordinate(selected->x, width - WINDOW_TITLE_BUTTON_MARGIN - WINDOW_TITLE_BUTTON_SIZE);
+            int max_x = add_coordinate(selected->x, width - WINDOW_TITLE_BUTTON_MARGIN -
+                                                     2 * WINDOW_TITLE_BUTTON_SIZE - WINDOW_TITLE_BUTTON_GAP);
+            int min_x = add_coordinate(selected->x, width - WINDOW_TITLE_BUTTON_MARGIN -
+                                                     3 * WINDOW_TITLE_BUTTON_SIZE - 2 * WINDOW_TITLE_BUTTON_GAP);
+            int title_max = width - (WINDOW_TITLE_BUTTON_MARGIN +
+                                     3 * WINDOW_TITLE_BUTTON_SIZE + 2 * WINDOW_TITLE_BUTTON_GAP + 14);
+            gfx_fill_rect(backbuffer, add_coordinate(selected->x, -1), title_top,
+                          width + 2, GUI_WINDOW_TITLE_HEIGHT, TITLE_COLOR);
+            gfx_fill_rect(backbuffer, close_x, button_y, WINDOW_TITLE_BUTTON_SIZE,
+                          WINDOW_TITLE_BUTTON_SIZE, THEME_WINDOW_CLOSE);
+            gfx_fill_rect(backbuffer, max_x, button_y, WINDOW_TITLE_BUTTON_SIZE,
+                          WINDOW_TITLE_BUTTON_SIZE, MAXIMIZE_COLOR);
+            gfx_fill_rect(backbuffer, min_x, button_y, WINDOW_TITLE_BUTTON_SIZE,
+                          WINDOW_TITLE_BUTTON_SIZE, MINIMIZE_COLOR);
+            /* Maximize glyph: one square; overlapping pair when maximized
+             * (click again to restore). Drawn in the title-bar colour. */
+            if (selected->maximized)
+            {
+                gfx_draw_rect(backbuffer, max_x + 6, button_y + 3, 7, 7, TITLE_COLOR);
+                gfx_draw_rect(backbuffer, max_x + 3, button_y + 6, 7, 7, TITLE_COLOR);
+            }
+            else
+            {
+                gfx_draw_rect(backbuffer, max_x + 4, button_y + 4, 8, 8, TITLE_COLOR);
+            }
+            gfx_blit_alpha(backbuffer, selected->surface, selected->x, selected->y,
+                           selected->opacity);
+            if (selected->title && title_max > 0)
+            {
+                gui_ui_t ui;
+                gui_ui_init(&ui, backbuffer);
+                gui_ui_set_colors(&ui, THEME_TEXT, TITLE_COLOR);
+                gui_ui_draw_text(&ui, add_coordinate(selected->x, 12),
+                                 add_coordinate(selected->y, -GUI_WINDOW_TITLE_HEIGHT +
+                                                                 (GUI_WINDOW_TITLE_HEIGHT - THEME_FONT_HEIGHT) / 2),
+                                 selected->title, title_max, THEME_FONT_HEIGHT, 0);
+            }
+            gfx_draw_rect(backbuffer, add_coordinate(selected->x, -2),
+                          add_coordinate(selected->y, -GUI_WINDOW_TITLE_HEIGHT - 1),
+                          width + 4, (int)selected->height + GUI_WINDOW_TITLE_HEIGHT + 3,
+                          THEME_EDGE_STRONG);
+            gfx_draw_rect(backbuffer, add_coordinate(selected->x, -1), title_top,
+                          width + 2, (int)selected->height + GUI_WINDOW_TITLE_HEIGHT + 1,
+                          WINDOW_BORDER);
         }
-        else
-        {
-            gfx_draw_rect(backbuffer,
-                          add_coordinate(selected->x, (int)selected->width - 30),
-                          add_coordinate(selected->y, -14), 8, 8, TITLE_COLOR);
-        }
-        gfx_blit_alpha(backbuffer, selected->surface, selected->x, selected->y,
-                       selected->opacity);
-        if (selected->title)
-        {
-            gui_ui_t ui;
-            gui_ui_init(&ui, backbuffer);
-            gui_ui_set_colors(&ui, THEME_TEXT, TITLE_COLOR);
-            gui_ui_draw_text(&ui, add_coordinate(selected->x, 8),
-                         add_coordinate(selected->y, -14), selected->title,
-                         (int)selected->width - 72, 8, 0);
-        }
-        gfx_draw_rect(backbuffer, add_coordinate(selected->x, -1), add_coordinate(selected->y, -20),
-                      (int)selected->width + 2, (int)selected->height + 21, WINDOW_BORDER);
         /* Live resize outline: the real surface is only recreated on
          * mouse-up, so while dragging an edge/corner show where the
          * window will end up. */
         if (resize_window == selected)
-            gfx_draw_rect(backbuffer, add_coordinate(selected->x, -3),
-                          add_coordinate(selected->y, -22),
-                          resize_width + 6, resize_height + 25,
+            gfx_draw_rect(backbuffer, add_coordinate(selected->x, -4),
+                          add_coordinate(selected->y, -GUI_WINDOW_TITLE_HEIGHT - 2),
+                          resize_width + 8, resize_height + GUI_WINDOW_TITLE_HEIGHT + 4,
                           RESIZE_PREVIEW_COLOR);
     }
 }
@@ -467,7 +484,7 @@ void gui_compositor_dispatch(const gui_event_t *event)
             if ((int64_t)cursor_x < (int64_t)candidate->x - 1 ||
                 (int64_t)cursor_x > (int64_t)candidate->x + candidate->width + 1)
                 continue;
-            if ((int64_t)cursor_y < (int64_t)candidate->y - 20 ||
+            if ((int64_t)cursor_y < (int64_t)candidate->y - GUI_WINDOW_TITLE_HEIGHT ||
                 (int64_t)cursor_y > (int64_t)candidate->y + candidate->height)
                 continue;
             if (!hit || candidate->z_order > hit->z_order)
@@ -483,21 +500,23 @@ void gui_compositor_dispatch(const gui_event_t *event)
             if (cursor_y < hit->y)
             {
                 /* Title bar buttons, left to right: minimize, maximize,
-                 * close (12px wide each, drawn at width-48/-32/-16). */
-                if (rel_x >= (int64_t)hit->width - 48 &&
-                    rel_x < (int64_t)hit->width - 36)
+                 * close. Each is 16px wide with a 4px gap. */
+                int64_t min_x = (int64_t)hit->width - WINDOW_TITLE_BUTTON_MARGIN -
+                                3 * WINDOW_TITLE_BUTTON_SIZE - 2 * WINDOW_TITLE_BUTTON_GAP;
+                int64_t max_x = min_x + WINDOW_TITLE_BUTTON_SIZE + WINDOW_TITLE_BUTTON_GAP;
+                int64_t close_x = max_x + WINDOW_TITLE_BUTTON_SIZE + WINDOW_TITLE_BUTTON_GAP;
+                if (rel_x >= min_x && rel_x < min_x + WINDOW_TITLE_BUTTON_SIZE)
                 {
                     gui_window_minimize(hit);
                     return;
                 }
-                if (rel_x >= (int64_t)hit->width - 32 &&
-                    rel_x < (int64_t)hit->width - 20)
+                if (rel_x >= max_x && rel_x < max_x + WINDOW_TITLE_BUTTON_SIZE)
                 {
                     gui_window_toggle_maximize(hit);
                     last_title_window = NULL;
                     return;
                 }
-                if (rel_x >= (int64_t)hit->width - 16)
+                if (rel_x >= close_x && rel_x < close_x + WINDOW_TITLE_BUTTON_SIZE)
                 {
                     gui_event_t close_event = { GUI_EVENT_CLOSE, 0, 0, 0, 0, 0, 0 };
                     gui_window_dispatch(hit, &close_event);

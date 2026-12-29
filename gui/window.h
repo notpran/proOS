@@ -5,6 +5,7 @@
 #include "proc.h"
 
 #define GUI_MAX_WINDOWS 16
+#define GUI_WINDOW_TITLE_HEIGHT 30
 
 typedef enum
 {

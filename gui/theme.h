@@ -4,15 +4,15 @@
 #include <stdint.h>
 
 /*
- * Shared GUI theme: one palette and one 8x8 font for the shell, compositor,
- * Terminal, Editor, and the widgets in ui.c.
+ * Shared GUI theme: one palette and one 18px baked font (11x22 cells) for
+ * the shell, compositor, Terminal, Editor, and the widgets in ui.c.
  *
  * Pixels are 0x00RRGGBB (full 24-bit colour packed in a 32-bit word), so the
  * GUI already has the full colour space; these constants only name roles.
  * The palette is a soft blue-slate base with muted teal and amber accents.
  */
-#define THEME_FONT_WIDTH 8
-#define THEME_FONT_HEIGHT 8
+#define THEME_FONT_WIDTH 11
+#define THEME_FONT_HEIGHT 22
 
 /* Surfaces */
 #define THEME_BLACK              0x00000000u
@@ -63,8 +63,8 @@
 #define THEME_BUTTON_EDGE        0x00C9D8E4u
 #define THEME_BUTTON_EDGE_DOWN   0x007A93A8u
 
-/* Font: returns the 8x8 glyph for one printable ASCII character (32..127),
- * with '?' for anything else. Defined once in gui/ui.c. */
+/* Font: returns the 11x22 4-bit coverage glyph for one printable ASCII
+ * character (32..127), with '?' for anything else. Defined once in gui/ui.c. */
 const uint8_t *gui_theme_glyph(unsigned char value);
 
 #endif
