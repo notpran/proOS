@@ -27,6 +27,8 @@ xorriso -as mkisofs \
     -no-emul-boot \
     -boot-load-size 4 \
     -boot-info-table \
+    -no-pad \
+    -V PROOS \
     -o "${iso_abs}" \
     "${work_dir}"
 
