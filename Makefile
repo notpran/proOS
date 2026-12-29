@@ -209,7 +209,7 @@ $(EMBEDDED_FONT_OBJ): $(EMBEDDED_FONT) | $(BUILD_DIR)
 	$(OBJCOPY) -I binary -O elf32-i386 -B i386 --rename-section .data=.rodata,alloc,load,readonly,data,contents $< $@
 endif
 
-.PHONY: all clean run-qemu run-qemu-virtio run-qemu-virtio-serial run-debug run-debug-virtio run-gdb gdb qemu-test test iso app FORCE
+.PHONY: all clean run-qemu run-qemu-virtio run-qemu-virtio-serial run-debug run-debug-virtio run-gdb gdb gdb-run qemu-test test iso app FORCE
  
 all: $(DISK_IMG)
 
@@ -364,6 +364,9 @@ run-gdb: $(DISK_IMG)
 
 gdb: $(KERNEL_ELF)
 	gdb -x tools/gdb_kernel.gdb
+
+gdb-run:
+	bash tools/gdb_run.sh
 
 qemu-test: $(DISK_IMG)
 	python3 tools/qemu_test.py $(DISK_IMG)
