@@ -2,17 +2,18 @@
 
 #include <stdint.h>
 
-/* The machine has 16 MiB of RAM (QEMU runs with -m 16). Addresses
- * 0x00000000-0x00300000 are the BIOS/low area, kernel image (loaded at
- * 0x100000), early stacks and the FAT16 image copy at 0x280000, so the
- * heap gets what is left: 0x300000-0x1000000 = 13 MiB. The old size was
+/* The machine has 256 MiB of RAM (QEMU runs with -m 256). Addresses
+ * 0x00000000-0x00400000 are the BIOS/low area, kernel image (loaded at
+ * 0x100000), early stacks, and the FAT16 image copy at 0x300000, so the
+ * heap starts at 0x400000 and runs to 0xF000000 (236 MiB). The old size was
  * 16 MiB, which ran the heap to 0x1300000 -- 3 MiB past the end of
  * physical RAM, where a big allocation would silently corrupt nothing
  * real (the bump allocator would hand out addresses that do not exist).
  * To use more RAM later, detect it from the BIOS memory map in stage 2
  * and pass the size in boot_info instead of hard-coding this. */
-#define HEAP_START_ADDR ((uint8_t *)0x00300000)
-#define HEAP_SIZE_BYTES (0x00D00000)
+/* 0x400000-0xF000000 = 236 MiB; the top 16 MiB of RAM stays unused. */
+#define HEAP_START_ADDR ((uint8_t *)0x00400000)
+#define HEAP_SIZE_BYTES (0x0F000000u - 0x00400000u)
 #define HEAP_ALIGN      16u
 #define HEAP_MIN_SPLIT  (sizeof(struct free_block) + HEAP_ALIGN)
 
