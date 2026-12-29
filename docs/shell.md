@@ -6,8 +6,26 @@ The proOS shell provides a text-based interface for interacting with the system 
 - The shell prompt is `proOS >> `.
 - Input is line buffered. Press Enter to submit the current line.
 - Press Backspace to delete the most recently typed character.
-- Press Tab to insert a space character.
+- Type the start of a command to get fuzzy suggestions (see Autocomplete below).
 - Press the Up Arrow to recall the previously executed command. Repeated presses walk backward through command history. Press the Down Arrow to move toward newer entries or clear the line once you reach the end of history.
+
+## Autocomplete (fzf-style)
+
+The shell has a built-in fuzzy finder over all shell commands. It is the same
+command table that `help` prints (`shell_suggest_commands` in `kernel/shell.c`).
+
+- While you type the command name, the graphical Terminal shows a popup with
+  up to five matching commands, best match first, plus a short summary.
+- Matching is fzf-style: the typed letters must appear in order inside the
+  command name, not only at the start. For example, `u` suggests `users`,
+  `run`, `gui`, `mount`, `mouse`. The matcher favors prefixes, consecutive
+  letters and matches at the start or after `_`.
+- Press Up/Down to move the highlight in the popup.
+- Press Tab to complete the highlighted command into the input line.
+- When the popup is not open, Up/Down still walk the command history.
+- After a space (arguments), the popup closes; command-name completion only.
+- In the VGA recovery shell, Tab completes the best fuzzy match.
+
 
 ## Built-in Commands
 - `help` — Display available commands.
@@ -30,6 +48,8 @@ The proOS shell provides a text-based interface for interacting with the system 
 - `run <file.pmd|file.elf>` — Start a static ELF32/i386 image in the restricted Ring 3 runtime.
 - `mouse sensitivity <1-8>` — Set the default relative-movement sensitivity.
 - `mouse sensitivity ps2 [1-8|default]` — Read/set a PS/2-specific sensitivity override, or return to the default.
+- `ping [-c count] <host|ipv4>` — Send ICMP echo requests to a host or IP
+  (hostnames resolve through the DNS cache; `net ping` accepts the same arguments).
 - `gfx` — Render the compositor demo.
 - `kdlg` — Dump recent kernel logs.
 - `kdlvl [lvl]` — Adjust log verbosity.

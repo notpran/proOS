@@ -743,7 +743,16 @@ static size_t shell_read_line(char *buffer, size_t max_len)
         }
 
         if (c == '\t')
-            c = ' ';
+        {
+            struct shell_suggestion suggestions[SHELL_SUGGEST_MAX];
+            int count = shell_suggest_commands(buffer, suggestions, SHELL_SUGGEST_MAX);
+            if (count > 0)
+            {
+                shell_replace_input(buffer, &len, max_len, suggestions[0].name);
+                history_pos = -1;
+            }
+            continue;
+        }
 
         if (len + 1 < max_len)
         {
@@ -1346,46 +1355,207 @@ static void command_about(void)
     vga_write_char('\n');
 }
 
+/* Single source of truth for shell command names: used by `help` and by
+ * the fuzzy autocomplete in both the GUI Terminal and the VGA console. */
+static const struct shell_command_info
+{
+    const char *name;
+    const char *summary;
+} shell_command_table[] = {
+    { "help", "show this help" },
+    { "about", "system overview" },
+    { "clear", "clear the screen" },
+    { "echo", "echo text or redirect to a file" },
+    { "mem", "memory and uptime info" },
+    { "memdump", "hex dump memory: <addr> [len]" },
+    { "reboot", "reset the machine" },
+    { "ls", "list directory contents: [path]" },
+    { "tree", "display directory tree: [path]" },
+    { "cd", "change working directory: [path]" },
+    { "whereami", "show current volume and path" },
+    { "cat", "print file contents: <file>" },
+    { "mkdir", "create a directory: <path>" },
+    { "touch", "create an empty file: <path>" },
+    { "rm", "remove a file or directory: <path>" },
+    { "volumes", "list detected volumes" },
+    { "mount", "list active mounts" },
+    { "mod", "modules: list, load, unload" },
+    { "pmdcheck", "validate an ELF32 app image: <file.pmd>" },
+    { "run", "run a static ELF32 app: <file.pmd|file.elf>" },
+    { "pkg", "packages: list, install, update" },
+    { "mouse", "tune mouse sensitivity: <1-8>|ps2" },
+    { "net", "networking utilities" },
+    { "ping", "ping a host or IP: [-c count] <host|ipv4>" },
+    { "gfx", "draw the compositor demo" },
+    { "gui", "inspect GUI state or redraw" },
+    { "kdlg", "show the kernel log" },
+    { "logs", "view logs: <kernel|net|ipc>" },
+    { "kdlvl", "adjust log verbosity: [lvl]" },
+    { "users", "list registered users" },
+    { "whoami", "show the current user session" },
+    { "login", "start a user session: <user>" },
+    { "logout", "end the current session" },
+    { "tasks", "list processes" },
+    { "proc_count", "show the active process count" },
+    { "spawn", "stress test process creation: <n>" },
+    { "devs", "list devices" },
+    { "shutdown", "power off the system" }
+};
+
+#define SHELL_COMMAND_COUNT (sizeof(shell_command_table) / sizeof(shell_command_table[0]))
+
+static char shell_fuzzy_lower(char c)
+{
+    if (c >= 'A' && c <= 'Z')
+        return (char)(c - 'A' + 'a');
+    return c;
+}
+
+static int shell_copy_text(char *dst, size_t cap, const char *src)
+{
+    size_t i = 0;
+    if (!dst || cap == 0)
+        return 0;
+    while (src && src[i] && i + 1u < cap)
+    {
+        dst[i] = src[i];
+        ++i;
+    }
+    dst[i] = '\0';
+    return (int)i;
+}
+
+/* fzf-style subsequence match with position bonuses. Returns 1 on match and
+ * stores the score in *score_out; 0 when the query is not a subsequence. */
+static int shell_fuzzy_score(const char *query, const char *candidate, int *score_out)
+{
+    int score = 0;
+    int matched = 0;
+    int previous = -2;
+    size_t query_len = 0;
+    size_t candidate_len = 0;
+    size_t q = 0;
+
+    if (!query || !candidate || !*query)
+        return 0;
+    query_len = str_len(query);
+    candidate_len = str_len(candidate);
+
+    for (size_t i = 0; candidate[i] && query[q]; ++i)
+    {
+        if (shell_fuzzy_lower(candidate[i]) != shell_fuzzy_lower(query[q]))
+            continue;
+        score += 10;
+        if ((int)i == previous + 1)
+            score += 15;
+        if (i == 0)
+            score += 20;
+        else if (candidate[i - 1] == '_' || candidate[i - 1] == '-')
+            score += 10;
+        if (previous + 1 < (int)i && previous >= 0)
+            score -= ((int)i - previous - 1) * 2;
+        previous = (int)i;
+        ++matched;
+        ++q;
+    }
+    if (query[q] != '\0')
+        return 0;
+    if ((size_t)matched == candidate_len && query_len == candidate_len)
+        score += 60;
+    else if (previous == (int)query_len - 1)
+        score += 30; /* query is a prefix of the candidate */
+    if (score_out)
+        *score_out = score;
+    return 1;
+}
+
+static int shell_str_less(const char *a, const char *b)
+{
+    while (*a && *b && *a == *b)
+    {
+        ++a;
+        ++b;
+    }
+    return (unsigned char)*a < (unsigned char)*b;
+}
+
+int shell_suggest_commands(const char *query, struct shell_suggestion *out, int max)
+{
+    struct shell_suggestion ranked[SHELL_COMMAND_COUNT];
+    int count = 0;
+    int limit;
+
+    if (!query || !out || max <= 0)
+        return 0;
+    if (max > SHELL_SUGGEST_MAX)
+        max = SHELL_SUGGEST_MAX;
+
+    for (size_t i = 0; i < SHELL_COMMAND_COUNT; ++i)
+    {
+        int score = 0;
+        if (!shell_fuzzy_score(query, shell_command_table[i].name, &score))
+            continue;
+        shell_copy_text(ranked[count].name, sizeof(ranked[count].name),
+                        shell_command_table[i].name);
+        shell_copy_text(ranked[count].summary, sizeof(ranked[count].summary),
+                        shell_command_table[i].summary);
+        ranked[count].score = score;
+        ++count;
+    }
+
+    /* Insertion sort: best score first, shorter name, then alphabetical. */
+    for (int i = 1; i < count; ++i)
+    {
+        struct shell_suggestion key = ranked[i];
+        int j = i - 1;
+        while (j >= 0)
+        {
+            int better = 0;
+            if (key.score > ranked[j].score)
+                better = 1;
+            else if (key.score == ranked[j].score)
+            {
+                size_t key_len = str_len(key.name);
+                size_t other_len = str_len(ranked[j].name);
+                if (key_len < other_len)
+                    better = 1;
+                else if (key_len == other_len && shell_str_less(key.name, ranked[j].name))
+                    better = 1;
+            }
+            if (!better)
+                break;
+            ranked[j + 1] = ranked[j];
+            --j;
+        }
+        ranked[j + 1] = key;
+    }
+
+    limit = count < max ? count : max;
+    for (int i = 0; i < limit; ++i)
+        out[i] = ranked[i];
+    return limit;
+}
+
 static void command_help(void)
 {
     vga_write_line("Available commands:");
-    vga_write_line("  help   - show this help");
-    vga_write_line("  about  - system overview (fastfetch-style)");
-    vga_write_line("  clear  - clear the screen");
-    vga_write_line("  echo   - echo text or redirect");
-    vga_write_line("  mem    - memory + uptime info");
-    vga_write_line("  memdump <addr> [len] - hex dump memory");
-    vga_write_line("  reboot - reset the machine");
-    vga_write_line("  ls [path] - list directory contents");
-    vga_write_line("  tree [path] - display directory tree");
-    vga_write_line("  cd [path] - change working directory");
-    vga_write_line("  whereami - show current volume/path");
-    vga_write_line("  cat <file> - print file contents");
-    vga_write_line("  mkdir <path> - create directory");
-    vga_write_line("  touch <path> - create empty file");
-    vga_write_line("  rm <path> - remove file or directory");
-    vga_write_line("  volumes - list detected volumes");
-    vga_write_line("  mount - list active mounts");
-    vga_write_line("  mod    - module control (list/load/unload .kmd)");
-    vga_write_line("  pmdcheck <file.pmd> - validate a static ELF32 application image");
-    vga_write_line("  run <file.pmd|file.elf> - run a static ELF32 application in Ring 3");
-    vga_write_line("  pkg list [volume] | pkg install <bundle> [volume] | pkg update <bundle-or-repo> [volume]");
-    vga_write_line("  mouse sensitivity <1-8>|ps2 [1-8|default] - tune mouse movement");
-    vga_write_line("  net    - networking utilities");
-    vga_write_line("  gfx    - draw compositor demo");
-    vga_write_line("  gui    - inspect GUI state or redraw");
-    vga_write_line("  kdlg   - show kernel log");
-    vga_write_line("  logs <name> - view logs (kernel|net|ipc)");
-    vga_write_line("  kdlvl [lvl] - adjust log verbosity");
-    vga_write_line("  users  - list registered users");
-    vga_write_line("  whoami - show current user session");
-    vga_write_line("  login <user> - start user session");
-    vga_write_line("  logout - end current session");
-    vga_write_line("  tasks  - list processes");
-    vga_write_line("  proc_count - show active process count");
-    vga_write_line("  spawn <n> - stress process creation");
-    vga_write_line("  devs   - list devices");
-    vga_write_line("  shutdown - power off the system");
+    for (size_t i = 0; i < SHELL_COMMAND_COUNT; ++i)
+    {
+        char line[96];
+        size_t pos = 0;
+        buffer_append(line, &pos, sizeof(line), "  ");
+        buffer_append(line, &pos, sizeof(line), shell_command_table[i].name);
+        while (pos < 14)
+        {
+            buffer_append(line, &pos, sizeof(line), " ");
+            if (pos >= 14)
+                break;
+        }
+        buffer_append(line, &pos, sizeof(line), "- ");
+        buffer_append(line, &pos, sizeof(line), shell_command_table[i].summary);
+        line[pos] = '\0';
+        vga_write_line(line);
+    }
 }
 
 static int shell_has_pmd_extension(const char *path)
@@ -2829,7 +2999,7 @@ static void command_net_help(void)
     vga_write_line("  net list        - show network interfaces");
     vga_write_line("  net poll [n|watch] - service network devices");
     vga_write_line("  net arp <ipv4>  - resolve/display ARP entry");
-    vga_write_line("  net ping <ipv4> - send ICMP echo request");
+    vga_write_line("  net ping|ping [-c n] <host|ipv4> - ICMP echo request");
     vga_write_line("  net ip [ipv4]   - show or set local IPv4");
     vga_write_line("  net dhcp        - DHCP lease (UDP broadcast)");
     vga_write_line("  net dns <host>  - resolve hostname (DNS cache)");
@@ -3098,79 +3268,120 @@ static void command_net_ping(const char *args)
         return;
     }
 
-    const char *token = skip_spaces(args ? args : "");
-    if (*token == '\0')
-    {
-        vga_write_line("Usage: net ping <ipv4> [count]");
-        shell_recover_input();
-        return;
-    }
-
-    char ip_text[32];
-    size_t idx = 0;
-    while (token[idx] && token[idx] != ' ' && idx + 1 < sizeof(ip_text))
-    {
-        ip_text[idx] = token[idx];
-        ++idx;
-    }
-
-    if (token[idx] != '\0' && token[idx] != ' ')
-    {
-        vga_write_line("net: address too long");
-        shell_recover_input();
-        return;
-    }
-
-    ip_text[idx] = '\0';
-    const char *rest = skip_spaces(token + idx);
-
+    const char *cursor = skip_spaces(args ? args : "");
+    char host[80];
+    char ip_text[40];
     int count = SHELL_PING_DEFAULT_COUNT;
-    if (*rest)
+    int count_set = 0;
+
+    host[0] = '\0';
+    while (*cursor)
     {
-        char count_text[16];
-        size_t cidx = 0;
-        while (rest[cidx] && rest[cidx] != ' ' && cidx + 1 < sizeof(count_text))
+        char tok[80];
+        size_t n = 0;
+        while (cursor[n] && cursor[n] != ' ' && n + 1u < sizeof(tok))
+            ++n;
+        if (n >= sizeof(tok) - 1u && cursor[n] != ' ' && cursor[n] != '\0')
         {
-            count_text[cidx] = rest[cidx];
-            ++cidx;
-        }
-
-        if (rest[cidx] != '\0' && rest[cidx] != ' ')
-        {
-            vga_write_line("net: argument too long");
-            return;
-        }
-
-        count_text[cidx] = '\0';
-        const char *after = skip_spaces(rest + cidx);
-        if (*after)
-        {
-            vga_write_line("Usage: net ping <ipv4> [count]");
+            vga_write_line("ping: argument too long");
             shell_recover_input();
             return;
         }
+        for (size_t i = 0; i < n; ++i)
+            tok[i] = cursor[i];
+        tok[n] = '\0';
+        cursor = skip_spaces(cursor + n);
 
-        if (!parse_positive_int(count_text, &count) || count <= 0)
+        if (shell_str_equals(tok, "-c"))
         {
-            vga_write_line("net: invalid count");
+            char num[16];
+            size_t m = 0;
+            while (cursor[m] && cursor[m] != ' ' && m + 1u < sizeof(num))
+                ++m;
+            if (m == 0 || m >= sizeof(num) - 1u ||
+                (cursor[m] != ' ' && cursor[m] != '\0'))
+            {
+                vga_write_line("Usage: ping [-c count] <host|ipv4>");
+                shell_recover_input();
+                return;
+            }
+            for (size_t i = 0; i < m; ++i)
+                num[i] = cursor[i];
+            num[m] = '\0';
+            cursor = skip_spaces(cursor + m);
+            if (!parse_positive_int(num, &count) || count <= 0 ||
+                count > SHELL_PING_MAX_COUNT)
+            {
+                vga_write_line("ping: invalid count (1-100)");
+                shell_recover_input();
+                return;
+            }
+            count_set = 1;
+        }
+        else if (tok[0] == '-')
+        {
+            vga_write_line("Usage: ping [-c count] <host|ipv4>");
             shell_recover_input();
             return;
         }
-
-        if (count > SHELL_PING_MAX_COUNT)
+        else if (host[0] == '\0')
         {
-            vga_write_line("net: count too large");
+            size_t i = 0;
+            while (tok[i] && i + 1u < sizeof(host))
+            {
+                host[i] = tok[i];
+                ++i;
+            }
+            host[i] = '\0';
+        }
+        else if (!count_set && parse_positive_int(tok, &count) && count > 0)
+        {
+            if (count > SHELL_PING_MAX_COUNT)
+            {
+                vga_write_line("ping: count too large");
+                shell_recover_input();
+                return;
+            }
+            count_set = 1;
+        }
+        else
+        {
+            vga_write_line("Usage: ping [-c count] <host|ipv4>");
             shell_recover_input();
             return;
         }
+    }
+    if (host[0] == '\0')
+    {
+        vga_write_line("Usage: ping [-c count] <host|ipv4>");
+        shell_recover_input();
+        return;
     }
 
     uint8_t target[4];
-    if (!parse_ipv4_address(ip_text, target))
+    if (!parse_ipv4_address(host, target))
     {
-        vga_write_line("net: invalid IPv4 address");
-        shell_recover_input();
-        return;
+        if (dns_resolve(dev, host, target, 3u * 250u * 3u) < 0)
+        {
+            vga_write_line("ping: DNS resolution failed");
+            shell_recover_input();
+            return;
+        }
+        format_ipv4_address(target, ip_text, sizeof(ip_text));
+        vga_write("ping: ");
+        vga_write(host);
+        vga_write(" -> ");
+        vga_write_line(ip_text);
+    }
+    else
+    {
+        size_t i = 0;
+        while (host[i] && i + 1u < sizeof(ip_text))
+        {
+            ip_text[i] = host[i];
+            ++i;
+        }
+        ip_text[i] = '\0';
     }
 
     icmp_clear_echo_replies();
@@ -4837,6 +5048,10 @@ static void shell_execute(char *line)
     else if (shell_str_equals(cursor, "net") || shell_str_starts_with(cursor, "net "))
     {
         command_net(cursor + 3);
+    }
+    else if (shell_str_equals(cursor, "ping") || shell_str_starts_with(cursor, "ping "))
+    {
+        command_net_ping(shell_str_equals(cursor, "ping") ? "" : cursor + 5);
     }
     else if (shell_str_equals(cursor, "gfx"))
     {
