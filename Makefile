@@ -32,9 +32,9 @@ QEMU_VIDEO_FLAGS :=
 # DNS 10.0.2.3, host reachable at 10.0.2.2. Gives the e1000 kernel stack
 # a live network to run TCP/HTTP against.
 QEMU_NET_FLAGS := -device e1000,netdev=net0 -netdev user,id=net0
-# proOS targets a 16 MiB machine: kernel/memory.c sizes the heap to fit
-# inside 16 MiB, so pin QEMU to -m 16 instead of its larger default.
-QEMU_MEM_FLAGS := -m 16
+# proOS now targets a 256 MiB machine: kernel/memory.c sizes the heap to
+# fit inside 256 MiB. Raise this if the heap size in memory.c changes.
+QEMU_MEM_FLAGS := -m 256
 ifeq ($(OS),Linux)
     QEMU_RUN_ENV := GDK_BACKEND=x11
     # Virtio-GPU gives a true 1920x1080 scanout that fills the window.
