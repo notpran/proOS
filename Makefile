@@ -99,7 +99,8 @@ KERNEL_SECTORS := 896
 KERNEL_OFFSET := 7
 FAT16_OFFSET := $(shell expr $(KERNEL_OFFSET) + $(KERNEL_SECTORS))
 
-IMG_SECTORS := 2880
+# Trim trailing empty sectors: the image ends right after the FAT16 volume.
+IMG_SECTORS := $(shell expr $(FAT16_OFFSET) + $(FAT16_SECTORS))
 EMBEDDED_FONT := assets/font.bdf
 EMBEDDED_FONT_OBJ := $(BUILD_DIR)/embedded_font.o
 EMBEDDED_FONT_SYMBOL_BASE := $(subst /,_,$(subst .,_,$(EMBEDDED_FONT)))
