@@ -3,18 +3,20 @@
 #include "graphics.h"
 #include "pit.h"
 #include "shell.h"
+#include "theme.h"
 #include "ui.h"
 #include "input.h"
 #include "terminal.h"
 
+/* Palette roles come from the shared theme (gui/theme.h). */
 #define DESKTOP_COLOR 0x0018202Cu
 #define WINDOW_COLOR 0x00E5E7EBu
-#define WINDOW_BORDER 0x0038BDF8u
-#define TITLE_COLOR 0x001F2937u
-#define CURSOR_COLOR 0x00FFFFFFu
-#define MINIMIZE_COLOR 0x00F2B84Bu
+#define WINDOW_BORDER THEME_WINDOW_BORDER
+#define TITLE_COLOR THEME_TITLE
+#define CURSOR_COLOR THEME_WHITE
+#define MINIMIZE_COLOR THEME_WARN
 #define MAXIMIZE_COLOR 0x00A3E635u
-#define RESIZE_PREVIEW_COLOR 0x00F2B84Bu
+#define RESIZE_PREVIEW_COLOR THEME_WARN
 /* How close to the right/bottom edge a press must be to start resizing,
  * and the double-click window for title-bar maximize (in PIT ticks). */
 #define WINDOW_RESIZE_EDGE 10
@@ -124,12 +126,12 @@ static void draw_cursor(gfx_surface_t *surface, int x, int y)
     for (int row = 0; row < 16; ++row)
     {
         int width = row < 11 ? row / 2 + 1 : 5;
-        gfx_fill_rect(surface, x - 1, y + row, 1, 1, 0x00000000u);
-        gfx_fill_rect(surface, x + width, y + row, 1, 1, 0x00000000u);
+        gfx_fill_rect(surface, x - 1, y + row, 1, 1, THEME_BLACK);
+        gfx_fill_rect(surface, x + width, y + row, 1, 1, THEME_BLACK);
         gfx_fill_rect(surface, x, y + row, width, 1, CURSOR_COLOR);
     }
     for (int row = 10; row < 16; ++row)
-        gfx_fill_rect(surface, x + 3, y + row, 4, 1, 0x00000000u);
+        gfx_fill_rect(surface, x + 3, y + row, 4, 1, THEME_BLACK);
     gfx_fill_rect(surface, x + 4, y + 11, 3, 5, CURSOR_COLOR);
 }
 
@@ -289,7 +291,7 @@ static void render_window_layers(gfx_surface_t *backbuffer)
         gfx_fill_rect(backbuffer, add_coordinate(selected->x, -1), add_coordinate(selected->y, -20),
                      (int)selected->width + 2, 20, TITLE_COLOR);
         gfx_fill_rect(backbuffer, add_coordinate(selected->x, (int)selected->width - 16),
-                     add_coordinate(selected->y, -16), 12, 12, 0x00DC2626u);
+                     add_coordinate(selected->y, -16), 12, 12, THEME_WINDOW_CLOSE);
         gfx_fill_rect(backbuffer, add_coordinate(selected->x, (int)selected->width - 32),
                  add_coordinate(selected->y, -16), 12, 12, MAXIMIZE_COLOR);
         gfx_fill_rect(backbuffer, add_coordinate(selected->x, (int)selected->width - 48),
@@ -317,7 +319,7 @@ static void render_window_layers(gfx_surface_t *backbuffer)
         {
             gui_ui_t ui;
             gui_ui_init(&ui, backbuffer);
-            gui_ui_set_colors(&ui, 0x00E8F0F7u, TITLE_COLOR);
+            gui_ui_set_colors(&ui, THEME_TEXT, TITLE_COLOR);
             gui_ui_draw_text(&ui, add_coordinate(selected->x, 8),
                          add_coordinate(selected->y, -14), selected->title,
                          (int)selected->width - 72, 8, 0);
@@ -539,8 +541,31 @@ void gui_compositor_dispatch(const gui_event_t *event)
         event->code == GUI_MOUSE_BUTTON_CODE_LEFT)
     {
         if (drag_window && drag_window->id != 0)
+        {
             gui_window_move(drag_window, add_coordinate(drag_window->x, event->x),
                             add_coordinate(drag_window->y, event->y));
+            /* Drag-to-snap: top edge maximizes, left/right edges snap the
+             * window to half of the work area. */
+            const framebuffer_t *framebuffer = gfx_framebuffer();
+            if (framebuffer)
+            {
+                if (cursor_y <= GUI_SHELL_MENU_HEIGHT + 6)
+                {
+                    gui_window_snap(drag_window, GUI_WINDOW_SNAP_MAXIMIZE);
+                    drag_window = NULL;
+                }
+                else if (cursor_x <= 6)
+                {
+                    gui_window_snap(drag_window, GUI_WINDOW_SNAP_LEFT);
+                    drag_window = NULL;
+                }
+                else if (cursor_x >= (int)framebuffer->width - 7)
+                {
+                    gui_window_snap(drag_window, GUI_WINDOW_SNAP_RIGHT);
+                    drag_window = NULL;
+                }
+            }
+        }
         if (resize_window && resize_window->id != 0)
         {
             if (resize_axes & 1)

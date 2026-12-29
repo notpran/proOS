@@ -71,8 +71,15 @@ void gui_window_resize(gui_window_t *window, uint32_t width, uint32_t height);
 void gui_window_set_title(gui_window_t *window, const char *title);
 void gui_window_set_opacity(gui_window_t *window, uint8_t opacity);
 void gui_window_focus(gui_window_t *window);
-/* Window management: maximize/restore, z-order, and arranging. */
+/* Window snap targets for gui_window_snap(). */
+#define GUI_WINDOW_SNAP_NONE 0
+#define GUI_WINDOW_SNAP_LEFT 1
+#define GUI_WINDOW_SNAP_RIGHT 2
+#define GUI_WINDOW_SNAP_MAXIMIZE 3
+
+/* Window management: maximize/restore, snapping, z-order, arranging. */
 void gui_window_toggle_maximize(gui_window_t *window);
+void gui_window_snap(gui_window_t *window, int snap);
 void gui_window_raise(gui_window_t *window);
 void gui_window_lower(gui_window_t *window);
 void gui_window_arrange_cascade(void);

@@ -3,6 +3,7 @@
 #include "compositor.h"
 #include "input.h"
 #include "ui.h"
+#include "theme.h"
 #include "window.h"
 #include "../kernel/proc.h"
 #include "../kernel/vfs.h"
@@ -23,16 +24,17 @@
 #define EDITOR_TAB_WIDTH 148
 #define EDITOR_TAB_HEIGHT 20
 
-#define EDITOR_BACKGROUND 0x00131D2Au
-#define EDITOR_TOOLBAR 0x00202E3Eu
-#define EDITOR_GUTTER 0x001A2735u
-#define EDITOR_CURRENT_LINE 0x001B2C3Bu
-#define EDITOR_TEXT 0x00DCE7F0u
-#define EDITOR_MUTED 0x008FA4B7u
-#define EDITOR_ACCENT 0x0058C4B6u
-#define EDITOR_CURSOR 0x00F2B84Bu
-#define EDITOR_PANEL 0x00212F40u
-#define EDITOR_EDGE 0x005B7890u
+/* Colours come from the shared theme (gui/theme.h). */
+#define EDITOR_BACKGROUND THEME_BACKGROUND
+#define EDITOR_TOOLBAR THEME_TOOLBAR
+#define EDITOR_GUTTER THEME_SURFACE
+#define EDITOR_CURRENT_LINE THEME_SURFACE_ALT
+#define EDITOR_TEXT THEME_TEXT_SOFT
+#define EDITOR_MUTED THEME_TEXT_MUTED
+#define EDITOR_ACCENT THEME_ACCENT
+#define EDITOR_CURSOR THEME_WARN
+#define EDITOR_PANEL THEME_PANEL
+#define EDITOR_EDGE THEME_EDGE_STRONG
 
 enum editor_dialog_mode
 {
@@ -750,17 +752,11 @@ static void render_editor(gui_window_t *window)
         int panel_x = 16;
         int panel_y = (height - panel_height) / 2;
         int field_y = panel_y + 52;
-        int visible_chars;
-        uint32_t first_char;
-        char visible_path[EDITOR_PATH_CAPACITY];
-        size_t visible_length = 0;
         const char *heading = editor.dialog == EDITOR_DIALOG_OPEN
                                   ? "Open a document"
                                   : "Save document as";
-        gui_ui_fill_rect(&ui, panel_x, panel_y, panel_width, panel_height,
-                         EDITOR_PANEL);
-        gui_ui_draw_rect(&ui, panel_x, panel_y, panel_width, panel_height,
-                         EDITOR_ACCENT);
+        gui_ui_draw_panel(&ui, panel_x, panel_y, panel_width, panel_height,
+                          EDITOR_PANEL, EDITOR_ACCENT);
         gui_ui_set_colors(&ui, EDITOR_TEXT, EDITOR_PANEL);
         gui_ui_draw_text(&ui, panel_x + 16, panel_y + 14, heading,
                          panel_width - 32, 12, 0);
@@ -768,36 +764,8 @@ static void render_editor(gui_window_t *window)
         gui_ui_draw_text(&ui, panel_x + 16, panel_y + 34,
                          "Full path, e.g. /Volumes/Disk0/README.MD",
                          panel_width - 32, 12, 0);
-        gui_ui_fill_rect(&ui, panel_x + 12, field_y, panel_width - 24, 24,
-                         EDITOR_BACKGROUND);
-        gui_ui_draw_rect(&ui, panel_x + 12, field_y, panel_width - 24, 24,
-                         EDITOR_EDGE);
-        visible_chars = (panel_width - 44) / EDITOR_CHAR_WIDTH;
-        if (visible_chars < 1)
-            visible_chars = 1;
-        first_char = editor.dialog_cursor > (uint32_t)visible_chars
-                         ? editor.dialog_cursor - (uint32_t)visible_chars
-                         : 0u;
-        while (first_char + visible_length < editor.dialog_length &&
-               visible_length < sizeof(visible_path) - 1u)
-        {
-            visible_path[visible_length] =
-                editor.dialog_path[first_char + visible_length];
-            ++visible_length;
-        }
-        visible_path[visible_length] = '\0';
-        gui_ui_set_clip(&ui, panel_x + 16, field_y + 4,
-                        panel_width - 32, 16);
-        gui_ui_set_colors(&ui, EDITOR_TEXT, EDITOR_BACKGROUND);
-        gui_ui_draw_text(&ui, panel_x + 18, field_y + 8, visible_path,
-                         panel_width - 40, 8, 0);
-        if (editor.dialog_cursor >= first_char &&
-            editor.dialog_cursor - first_char <= (uint32_t)visible_chars)
-        {
-            int cursor_x = panel_x + 18 +
-                           (int)(editor.dialog_cursor - first_char) * EDITOR_CHAR_WIDTH;
-            gui_ui_fill_rect(&ui, cursor_x, field_y + 6, 1, 12, EDITOR_CURSOR);
-        }
+        gui_ui_draw_text_field(&ui, panel_x + 12, field_y, panel_width - 24, 24,
+                               editor.dialog_path, (int)editor.dialog_cursor, 1);
         gui_ui_set_clip(&ui, 0, 0, width, height);
         gui_ui_draw_button(&ui, panel_x + 12, panel_y + 112, 72, 28,
                            editor.dialog == EDITOR_DIALOG_OPEN ? "Open" : "Save", 0);
