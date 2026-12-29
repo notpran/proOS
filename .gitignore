@@ -32,3 +32,9 @@ tmp_*.py
 *.swo
 *~
 .DS_Store
+
+# Local debug/temp artifacts
+objdump*.txt
+qemu.log
+tmp_*.img
+tmp_*.py
