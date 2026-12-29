@@ -1,6 +1,7 @@
 #include "pmd_package.h"
 
 #include "memory.h"
+#include "klog.h"
 #include "pmd.h"
 #include "proc.h"
 #include "vfs.h"
@@ -987,11 +988,20 @@ int pmd_package_launch(const char *entry_path)
         return -1;
     image = (uint8_t *)kalloc(PMD_PACKAGE_IMAGE_CAP);
     if (!image)
-        return -1;
-    length = vfs_read_path(entry_path, (char *)image, PMD_PACKAGE_IMAGE_CAP);
-    if (length <= 0 || (size_t)length >= PMD_PACKAGE_IMAGE_CAP ||
-        pmd_validate_elf32(image, (size_t)length, &info) < 0)
     {
+        klog_error("pmd: launch: out of memory for image");
+        return -1;
+    }
+    length = vfs_read_path(entry_path, (char *)image, PMD_PACKAGE_IMAGE_CAP);
+    if (length <= 0 || (size_t)length >= PMD_PACKAGE_IMAGE_CAP)
+    {
+        klog_error("pmd: launch: could not read app image");
+        kfree(image);
+        return -1;
+    }
+    if (pmd_validate_elf32(image, (size_t)length, &info) < 0)
+    {
+        klog_error("pmd: launch: invalid ELF image");
         kfree(image);
         return -1;
     }
