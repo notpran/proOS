@@ -35,13 +35,13 @@
 #define SHELL_DOCK_SELECTED THEME_ACCENT
 /* The dock is a plain app launcher: the 4 built-in apps below, then one
  * tile per installed .PMD package -- nothing else, and no empty slots.
- * Tiles are sized to the 28px icon (36px slot, 4px gap) so there is no
+ * Tiles are sized to the 36px icon (44px slot, 6px gap) so there is no
  * dead space around or between icons. */
 #define SHELL_DOCK_BUILTIN_ITEMS 4
-#define SHELL_DOCK_ITEM_WIDTH 36
-#define SHELL_DOCK_GAP 4
-#define SHELL_DOCK_PANEL_HEIGHT 44
-#define SHELL_DOCK_ICON_SIZE 28
+#define SHELL_DOCK_ITEM_WIDTH 44
+#define SHELL_DOCK_GAP 6
+#define SHELL_DOCK_PANEL_HEIGHT 52
+#define SHELL_DOCK_ICON_SIZE 36
 #define SHELL_DOCK_MAX_APPS 8
 #define SHELL_DOCK_RESCAN_TICKS 200u
 
@@ -70,19 +70,47 @@ static const uint32_t dock_app_palette[] = {
     0x009CCB7Au, 0x00A99BE0u, 0x00E0A075u, 0x00DD8E8Eu
 };
 
+static uint32_t shell_blend_pixel(uint32_t foreground, uint32_t background, int coverage)
+{
+    uint32_t inverse = (uint32_t)(15 - coverage);
+    uint32_t red = (((foreground >> 16) & 0xFFu) * (uint32_t)coverage +
+                    ((background >> 16) & 0xFFu) * inverse + 7u) / 15u;
+    uint32_t green = (((foreground >> 8) & 0xFFu) * (uint32_t)coverage +
+                      ((background >> 8) & 0xFFu) * inverse + 7u) / 15u;
+    uint32_t blue = ((foreground & 0xFFu) * (uint32_t)coverage +
+                     (background & 0xFFu) * inverse + 7u) / 15u;
+    return (red << 16) | (green << 8) | blue;
+}
+
 static void draw_text(gfx_surface_t *surface, int x, int y, const char *text, uint32_t color)
 {
-    if (!surface || !text)
+    if (!surface || !surface->pixels || !text)
         return;
     while (*text)
     {
         const uint8_t *glyph = gui_theme_glyph((unsigned char)*text++);
         for (int row = 0; row < THEME_FONT_HEIGHT; ++row)
         {
+            int py = y + row;
+            const uint8_t *glyph_row;
+            if (py < 0 || (uint32_t)py >= surface->height)
+                continue;
+            glyph_row = glyph + (size_t)row * ((THEME_FONT_WIDTH + 1) / 2);
             for (int col = 0; col < THEME_FONT_WIDTH; ++col)
             {
-                if (glyph[row] & (uint8_t)(1u << col))
-                    gfx_put_pixel(surface, x + col, y + row, color);
+                int px = x + col;
+                uint8_t packed;
+                int coverage;
+                uint32_t background;
+                if (px < 0 || (uint32_t)px >= surface->width)
+                    continue;
+                packed = glyph_row[col >> 1];
+                coverage = (col & 1) ? (int)(packed & 0x0Fu) : (int)(packed >> 4);
+                if (coverage == 0)
+                    continue;
+                background = surface->pixels[(size_t)py * surface->stride + (size_t)px];
+                gfx_put_pixel(surface, px, py,
+                              coverage >= 15 ? color : shell_blend_pixel(color, background, coverage));
             }
         }
         x += THEME_FONT_WIDTH;
@@ -218,34 +246,34 @@ static int dock_open_wiki(void)
 
 static void draw_icon(gfx_surface_t *surface, int x, int y, int item, uint32_t color)
 {
-    gfx_fill_rect(surface, x, y, 28, 28, color);
-    gfx_draw_rect(surface, x, y, 28, 28, SHELL_DOCK_EDGE);
+    gfx_fill_rect(surface, x, y, SHELL_DOCK_ICON_SIZE, SHELL_DOCK_ICON_SIZE, color);
+    gfx_draw_rect(surface, x, y, SHELL_DOCK_ICON_SIZE, SHELL_DOCK_ICON_SIZE, SHELL_DOCK_EDGE);
     if (item == 0)
     {
         /* Files: folder */
-        gfx_fill_rect(surface, x + 5, y + 8, 18, 13, SHELL_MENU_COLOR);
-        gfx_fill_rect(surface, x + 5, y + 5, 7, 4, SHELL_MENU_COLOR);
-        gfx_fill_rect(surface, x + 7, y + 11, 14, 2, color);
+        gfx_fill_rect(surface, x + 6, y + 12, 24, 17, SHELL_MENU_COLOR);
+        gfx_fill_rect(surface, x + 6, y + 8, 11, 5, SHELL_MENU_COLOR);
+        gfx_fill_rect(surface, x + 9, y + 16, 18, 2, color);
     }
     else if (item == 1)
     {
         /* Browser: globe */
-        gfx_draw_rect(surface, x + 6, y + 6, 16, 16, SHELL_MENU_COLOR);
-        gfx_draw_line(surface, x + 6, y + 14, x + 21, y + 14, SHELL_MENU_COLOR);
-        gfx_draw_line(surface, x + 14, y + 6, x + 14, y + 21, SHELL_MENU_COLOR);
+        gfx_draw_rect(surface, x + 8, y + 8, 20, 20, SHELL_MENU_COLOR);
+        gfx_draw_line(surface, x + 8, y + 18, x + 27, y + 18, SHELL_MENU_COLOR);
+        gfx_draw_line(surface, x + 18, y + 8, x + 18, y + 27, SHELL_MENU_COLOR);
     }
     else if (item == 2)
     {
         /* Terminal: prompt + lines */
-        gfx_fill_rect(surface, x + 6, y + 6, 16, 5, SHELL_MENU_COLOR);
-        gfx_fill_rect(surface, x + 6, y + 15, 16, 7, SHELL_MENU_COLOR);
+        gfx_fill_rect(surface, x + 8, y + 8, 20, 6, SHELL_MENU_COLOR);
+        gfx_fill_rect(surface, x + 8, y + 20, 20, 8, SHELL_MENU_COLOR);
     }
     else
     {
         /* Editor (4th built-in): pencil on page */
-        gfx_fill_rect(surface, x + 6, y + 6, 16, 16, SHELL_MENU_COLOR);
-        gfx_draw_line(surface, x + 8, y + 20, x + 19, y + 9, color);
-        gfx_draw_line(surface, x + 17, y + 7, x + 21, y + 11, color);
+        gfx_fill_rect(surface, x + 8, y + 8, 20, 20, SHELL_MENU_COLOR);
+        gfx_draw_line(surface, x + 10, y + 25, x + 25, y + 10, color);
+        gfx_draw_line(surface, x + 22, y + 9, x + 27, y + 14, color);
     }
 }
 
@@ -407,13 +435,18 @@ static void draw_app_icon(gfx_surface_t *surface, int x, int y, const dock_app_t
     }
     gfx_fill_rect(surface, x, y, SHELL_DOCK_ICON_SIZE, SHELL_DOCK_ICON_SIZE, app->color);
     gfx_draw_rect(surface, x, y, SHELL_DOCK_ICON_SIZE, SHELL_DOCK_ICON_SIZE, SHELL_DOCK_EDGE);
-    /* Initial letter, drawn 3x from the shared 8x8 glyph for legibility. */
+    /* Initial letter, centred in the tile with the shared 18px glyph. */
     {
-        const uint8_t *glyph = gui_theme_glyph((unsigned char)(app->name[0] ? app->name[0] : '?'));
-        for (int row = 0; row < THEME_FONT_HEIGHT; ++row)
-            for (int col = 0; col < THEME_FONT_WIDTH; ++col)
-                if (glyph[row] & (uint8_t)(1u << col))
-                    gfx_fill_rect(surface, x + 2 + col * 3, y + 2 + row * 3, 3, 3, SHELL_MENU_COLOR);
+        gui_ui_t ui;
+        char initial[2];
+        initial[0] = app->name[0] ? app->name[0] : '?';
+        initial[1] = '\0';
+        gui_ui_init(&ui, surface);
+        gui_ui_set_colors(&ui, SHELL_MENU_COLOR, app->color);
+        gui_ui_set_clip(&ui, x + 1, y + 1, SHELL_DOCK_ICON_SIZE - 2, SHELL_DOCK_ICON_SIZE - 2);
+        gui_ui_draw_text(&ui, x + (SHELL_DOCK_ICON_SIZE - THEME_FONT_WIDTH) / 2,
+                         y + (SHELL_DOCK_ICON_SIZE - THEME_FONT_HEIGHT) / 2,
+                         initial, THEME_FONT_WIDTH, THEME_FONT_HEIGHT, 0);
     }
 }
 
@@ -504,21 +537,23 @@ static void ui_bar_text(gfx_surface_t *surface, int x, int y, const char *text,
     gui_ui_t ui;
     gui_ui_init(&ui, surface);
     gui_ui_set_colors(&ui, fg, bg);
-    gui_ui_draw_text(&ui, x, y, text, (int)surface->width - x, 10, 0);
+    gui_ui_draw_text(&ui, x, y, text, (int)surface->width - x, THEME_FONT_HEIGHT, 0);
 }
 
-#define SHELL_MENU_ITEM_HEIGHT 22
+#define SHELL_MENU_ITEM_HEIGHT 32
 #define SHELL_MENU_ITEM_COUNT  11
-#define SHELL_MENU_WIDTH       184
+#define SHELL_MENU_WIDTH       236
 #define SHELL_MENU_HEIGHT      (SHELL_MENU_ITEM_COUNT * SHELL_MENU_ITEM_HEIGHT + 8)
-#define SHELL_MENU_BUTTON_X 64
-#define SHELL_MENU_BUTTON_Y 3
-#define SHELL_MENU_BUTTON_WIDTH 52
-#define SHELL_MENU_BUTTON_HEIGHT (GUI_SHELL_MENU_HEIGHT - 6)
+#define SHELL_MENU_PANEL_X 10
+#define SHELL_MENU_BUTTON_X 88
+#define SHELL_MENU_BUTTON_Y 4
+#define SHELL_MENU_BUTTON_WIDTH 60
+#define SHELL_MENU_BUTTON_HEIGHT (GUI_SHELL_MENU_HEIGHT - 8)
 
 static int menu_item_at(int cursor_x, int cursor_y)
 {
-    if (!menu_open || cursor_x < 8 || cursor_x >= 8 + SHELL_MENU_WIDTH)
+    if (!menu_open || cursor_x < SHELL_MENU_PANEL_X ||
+        cursor_x >= SHELL_MENU_PANEL_X + SHELL_MENU_WIDTH)
         return -1;
     if (cursor_y < GUI_SHELL_MENU_HEIGHT + 4 ||
         cursor_y >= GUI_SHELL_MENU_HEIGHT + 4 + SHELL_MENU_ITEM_COUNT * SHELL_MENU_ITEM_HEIGHT)
@@ -542,16 +577,18 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
     gfx_fill_rect(surface, 0, 0, (int)surface->width, GUI_SHELL_MENU_HEIGHT, SHELL_MENU_COLOR);
     gfx_fill_rect(surface, 0, GUI_SHELL_MENU_HEIGHT - 1, (int)surface->width, 1, SHELL_MENU_EDGE);
 
-    ui_bar_text(surface, 10, 8, "proOS", SHELL_MENU_TEXT, SHELL_MENU_COLOR);
-    gfx_fill_rect(surface, 58, 6, 1, GUI_SHELL_MENU_HEIGHT - 12, SHELL_MENU_EDGE);
+    ui_bar_text(surface, 14, (GUI_SHELL_MENU_HEIGHT - THEME_FONT_HEIGHT) / 2,
+                "proOS", SHELL_MENU_TEXT, SHELL_MENU_COLOR);
+    gfx_fill_rect(surface, 80, 8, 1, GUI_SHELL_MENU_HEIGHT - 16, SHELL_MENU_EDGE);
     gfx_fill_rect(surface, SHELL_MENU_BUTTON_X, SHELL_MENU_BUTTON_Y,
                   SHELL_MENU_BUTTON_WIDTH, SHELL_MENU_BUTTON_HEIGHT,
                   menu_open ? SHELL_MENU_PANEL : SHELL_MENU_COLOR);
     gfx_draw_rect(surface, SHELL_MENU_BUTTON_X, SHELL_MENU_BUTTON_Y,
                   SHELL_MENU_BUTTON_WIDTH, SHELL_MENU_BUTTON_HEIGHT,
                   menu_open ? SHELL_MENU_TEXT : SHELL_MENU_EDGE);
-    ui_bar_text(surface, SHELL_MENU_BUTTON_X + 6, 9, "Menu",
-                menu_open ? SHELL_MENU_TEXT : SHELL_MENU_MUTED,
+    ui_bar_text(surface, SHELL_MENU_BUTTON_X + 8,
+                SHELL_MENU_BUTTON_Y + (SHELL_MENU_BUTTON_HEIGHT - THEME_FONT_HEIGHT) / 2,
+                "Menu", menu_open ? SHELL_MENU_TEXT : SHELL_MENU_MUTED,
                 menu_open ? SHELL_MENU_PANEL : SHELL_MENU_COLOR);
 
     ticks = get_ticks();
@@ -578,19 +615,20 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
     append_u32_simple(status_text, &sp, sizeof(status_text), ram_mb_total);
     append_str(status_text, &sp, sizeof(status_text), " MB");
 
-    int right_edge = (int)surface->width - 10;
-    int clock_w = 5 * 8;
+    int bar_text_y = (GUI_SHELL_MENU_HEIGHT - THEME_FONT_HEIGHT) / 2;
+    int right_edge = (int)surface->width - 14;
+    int clock_w = 5 * THEME_FONT_WIDTH;
     int clock_x = right_edge - clock_w;
-    int pill_x = clock_x - 10;
-    int status_w = (int)sp * 8;
-    int status_x = pill_x - 10 - status_w;
+    int pill_x = clock_x - 14;
+    int status_w = (int)sp * THEME_FONT_WIDTH;
+    int status_x = pill_x - 14 - status_w;
 
-    if (status_x > 210)
+    if (status_x > 230)
     {
-        ui_bar_text(surface, status_x, 8, status_text, SHELL_MENU_MUTED, SHELL_MENU_COLOR);
-        gfx_fill_rect(surface, pill_x, 6, 1, GUI_SHELL_MENU_HEIGHT - 12, SHELL_MENU_EDGE);
+        ui_bar_text(surface, status_x, bar_text_y, status_text, SHELL_MENU_MUTED, SHELL_MENU_COLOR);
+        gfx_fill_rect(surface, pill_x, 8, 1, GUI_SHELL_MENU_HEIGHT - 16, SHELL_MENU_EDGE);
     }
-    ui_bar_text(surface, clock_x, 8, clock_text, SHELL_MENU_TEXT, SHELL_MENU_COLOR);
+    ui_bar_text(surface, clock_x, bar_text_y, clock_text, SHELL_MENU_TEXT, SHELL_MENU_COLOR);
 
     if (!dock_scanned || ticks - dock_last_scan >= SHELL_DOCK_RESCAN_TICKS)
     {
@@ -607,7 +645,7 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
                       SHELL_DOCK_PANEL_HEIGHT, SHELL_DOCK_EDGE);
         for (int item = 0; item < dock_count; ++item)
         {
-            /* Icon centred in its slot: (36-28)/2 = 4px each side. */
+            /* Icon centred in its slot: (44-36)/2 = 4px each side. */
             int item_x = dock_x + item * (SHELL_DOCK_ITEM_WIDTH + SHELL_DOCK_GAP) + 4;
             int icon_y = dock_y + (SHELL_DOCK_PANEL_HEIGHT - SHELL_DOCK_ICON_SIZE) / 2;
             if (item < SHELL_DOCK_BUILTIN_ITEMS)
@@ -637,10 +675,11 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
             while (name[name_len])
                 ++name_len;
             label_x = dock_x - 8 +
-                      (dock_width + 16 - (int)name_len * 8) / 2;
+                      (dock_width + 16 - (int)name_len * THEME_FONT_WIDTH) / 2;
             if (label_x < 8)
                 label_x = 8;
-            ui_bar_text(surface, label_x, dock_y - 14, name, SHELL_MENU_TEXT, SHELL_WALLPAPER_BOTTOM);
+            ui_bar_text(surface, label_x, dock_y - (THEME_FONT_HEIGHT + 4), name,
+                        SHELL_MENU_TEXT, SHELL_WALLPAPER_BOTTOM);
         }
     }
 
@@ -659,9 +698,9 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
             "Reboot",
             "Shut Down"
         };
-        gfx_fill_rect(surface, 8, GUI_SHELL_MENU_HEIGHT, SHELL_MENU_WIDTH,
+        gfx_fill_rect(surface, SHELL_MENU_PANEL_X, GUI_SHELL_MENU_HEIGHT, SHELL_MENU_WIDTH,
                       SHELL_MENU_HEIGHT, SHELL_MENU_PANEL);
-        gfx_draw_rect(surface, 8, GUI_SHELL_MENU_HEIGHT, SHELL_MENU_WIDTH,
+        gfx_draw_rect(surface, SHELL_MENU_PANEL_X, GUI_SHELL_MENU_HEIGHT, SHELL_MENU_WIDTH,
                       SHELL_MENU_HEIGHT, SHELL_MENU_EDGE);
         for (int i = 0; i < SHELL_MENU_ITEM_COUNT; ++i)
         {
@@ -671,9 +710,11 @@ void gui_shell_render_overlay(gfx_surface_t *surface)
             uint32_t row_fg = (i == SHELL_MENU_ITEM_COUNT - 1) ? THEME_DANGER
                                                                : SHELL_MENU_TEXT;
             if (active)
-                gfx_fill_rect(surface, 10, iy, SHELL_MENU_WIDTH - 4,
+                gfx_fill_rect(surface, SHELL_MENU_PANEL_X + 2, iy, SHELL_MENU_WIDTH - 4,
                               SHELL_MENU_ITEM_HEIGHT, row_bg);
-            ui_bar_text(surface, 18, iy + 7, items[i], row_fg, row_bg);
+            ui_bar_text(surface, SHELL_MENU_PANEL_X + 10,
+                        iy + (SHELL_MENU_ITEM_HEIGHT - THEME_FONT_HEIGHT) / 2,
+                        items[i], row_fg, row_bg);
         }
     }
 }

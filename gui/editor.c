@@ -13,16 +13,43 @@
 
 #define EDITOR_TEXT_CAPACITY VFS_INLINE_CAP
 #define EDITOR_PATH_CAPACITY VFS_MAX_PATH
-#define EDITOR_TOOLBAR_HEIGHT 64
-#define EDITOR_STATUS_HEIGHT 24
-#define EDITOR_GUTTER_WIDTH 48
-#define EDITOR_LINE_HEIGHT 16
-#define EDITOR_CHAR_WIDTH 8
+#define EDITOR_TOOLBAR_HEIGHT 86
+#define EDITOR_STATUS_HEIGHT 34
+#define EDITOR_GUTTER_WIDTH 68
+#define EDITOR_LINE_HEIGHT (THEME_FONT_HEIGHT + 2)
+#define EDITOR_CHAR_WIDTH THEME_FONT_WIDTH
 #define EDITOR_MAX_BUFFERS 4
-#define EDITOR_TREE_WIDTH 190
+#define EDITOR_TREE_WIDTH 260
 #define EDITOR_TREE_ENTRY_MAX 40
-#define EDITOR_TAB_WIDTH 148
-#define EDITOR_TAB_HEIGHT 20
+#define EDITOR_TAB_WIDTH 200
+#define EDITOR_TAB_HEIGHT 30
+#define EDITOR_TAB_Y 50
+#define EDITOR_BUTTON_Y 8
+#define EDITOR_BUTTON_HEIGHT 34
+#define EDITOR_DIALOG_HEIGHT 220
+#define EDITOR_DIALOG_FIELD_TOP 84
+#define EDITOR_DIALOG_FIELD_HEIGHT 34
+#define EDITOR_DIALOG_BUTTON_TOP 158
+#define EDITOR_DIALOG_BUTTON_WIDTH 110
+#define EDITOR_DIALOG_BUTTON_HEIGHT 38
+
+struct editor_toolbar_button
+{
+    const char *label;
+    int x;
+    int width;
+};
+
+static const struct editor_toolbar_button editor_toolbar_buttons[] = {
+    { "New", 10, 53 },
+    { "Open", 71, 64 },
+    { "Save", 143, 64 },
+    { "Save As", 215, 97 },
+    { "Revert", 320, 86 },
+    { "Folders", 414, 97 }
+};
+#define EDITOR_TOOLBAR_BUTTON_COUNT \
+    (sizeof(editor_toolbar_buttons) / sizeof(editor_toolbar_buttons[0]))
 
 /* Colours come from the shared theme (gui/theme.h). */
 #define EDITOR_BACKGROUND THEME_BACKGROUND
@@ -548,11 +575,6 @@ static void reload_tree(void)
     }
 }
 
-static void draw_button(gui_ui_t *ui, int x, const char *label, int width)
-{
-    gui_ui_draw_button(ui, x, 8, width, 24, label, 0);
-}
-
 static void draw_line_number(gui_ui_t *ui, int x, int y, uint32_t line)
 {
     char number[12];
@@ -560,8 +582,8 @@ static void draw_line_number(gui_ui_t *ui, int x, int y, uint32_t line)
     number[0] = '\0';
     append_number(number, sizeof(number), &length, line + 1u);
     gui_ui_set_colors(ui, EDITOR_MUTED, EDITOR_GUTTER);
-    gui_ui_draw_text(ui, x + 8, y + 4, number, EDITOR_GUTTER_WIDTH - 14,
-                     EDITOR_LINE_HEIGHT, 0);
+    gui_ui_draw_text(ui, x + 10, y + 1, number, EDITOR_GUTTER_WIDTH - 16,
+                     THEME_FONT_HEIGHT, 0);
 }
 
 static void render_editor(gui_window_t *window)
@@ -587,17 +609,17 @@ static void render_editor(gui_window_t *window)
     gui_ui_fill_rect(&ui, 0, 0, width, height, EDITOR_BACKGROUND);
     gui_ui_fill_rect(&ui, 0, 0, width, EDITOR_TOOLBAR_HEIGHT, EDITOR_TOOLBAR);
     gui_ui_draw_rect(&ui, 0, EDITOR_TOOLBAR_HEIGHT - 1, width, 1, EDITOR_EDGE);
-    draw_button(&ui, 10, "New", 48);
-    draw_button(&ui, 64, "Open", 54);
-    draw_button(&ui, 124, "Save", 52);
-    draw_button(&ui, 182, "Save As", 68);
-    draw_button(&ui, 254, "Revert", 60);
-    draw_button(&ui, 320, "Folders", 66);
+    for (size_t b = 0; b < EDITOR_TOOLBAR_BUTTON_COUNT; ++b)
+        gui_ui_draw_button(&ui, editor_toolbar_buttons[b].x, EDITOR_BUTTON_Y,
+                           editor_toolbar_buttons[b].width, EDITOR_BUTTON_HEIGHT,
+                           editor_toolbar_buttons[b].label, 0);
     gui_ui_set_colors(&ui, EDITOR_MUTED, EDITOR_TOOLBAR);
-    gui_ui_draw_text(&ui, 392, 16, editor.path[0] ? editor.path : "Untitled",
-                     width - 402, 12, 0);
+    gui_ui_draw_text(&ui, 521,
+                     EDITOR_BUTTON_Y + (EDITOR_BUTTON_HEIGHT - THEME_FONT_HEIGHT) / 2,
+                     editor.path[0] ? editor.path : "Untitled",
+                     width - 531, THEME_FONT_HEIGHT, 0);
 
-    /* File tabs: one per open file, in the second toolbar row (y 40..63).
+    /* File tabs: one per open file, in the second toolbar row (y 50..79).
      * Click a tab to switch to it; click its 'x' to close it. */
     for (uint32_t slot = 0; slot < EDITOR_MAX_BUFFERS; ++slot)
     {
@@ -609,9 +631,10 @@ static void render_editor(gui_window_t *window)
         if (!editor.buffers[slot].used || tab_x >= width)
             continue;
         fill = active ? EDITOR_PANEL : EDITOR_BACKGROUND;
-        gui_ui_fill_rect(&ui, tab_x, 40, EDITOR_TAB_WIDTH - 2, EDITOR_TAB_HEIGHT, fill);
-        gui_ui_draw_rect(&ui, tab_x, 40, EDITOR_TAB_WIDTH - 2, EDITOR_TAB_HEIGHT,
-                         active ? EDITOR_ACCENT : EDITOR_EDGE);
+        gui_ui_fill_rect(&ui, tab_x, EDITOR_TAB_Y, EDITOR_TAB_WIDTH - 2,
+                         EDITOR_TAB_HEIGHT, fill);
+        gui_ui_draw_rect(&ui, tab_x, EDITOR_TAB_Y, EDITOR_TAB_WIDTH - 2,
+                         EDITOR_TAB_HEIGHT, active ? EDITOR_ACCENT : EDITOR_EDGE);
         label[0] = '\0';
         append_text(label, sizeof(label), &label_len,
                     editor.buffers[slot].path[0]
@@ -623,9 +646,13 @@ static void render_editor(gui_window_t *window)
             label[label_len++] = '*';
         label[label_len] = '\0';
         gui_ui_set_colors(&ui, active ? EDITOR_TEXT : EDITOR_MUTED, fill);
-        gui_ui_draw_text(&ui, tab_x + 6, 46, label, EDITOR_TAB_WIDTH - 30, 12, 0);
+        gui_ui_draw_text(&ui, tab_x + 8,
+                         EDITOR_TAB_Y + (EDITOR_TAB_HEIGHT - THEME_FONT_HEIGHT) / 2,
+                         label, EDITOR_TAB_WIDTH - 40, THEME_FONT_HEIGHT, 0);
         gui_ui_set_colors(&ui, EDITOR_MUTED, fill);
-        gui_ui_draw_text(&ui, tab_x + EDITOR_TAB_WIDTH - 18, 46, "x", 10, 12, 0);
+        gui_ui_draw_text(&ui, tab_x + EDITOR_TAB_WIDTH - 28,
+                         EDITOR_TAB_Y + (EDITOR_TAB_HEIGHT - THEME_FONT_HEIGHT) / 2,
+                         "x", 20, THEME_FONT_HEIGHT, 0);
     }
 
     gui_ui_fill_rect(&ui, 0, body_top, text_x,
@@ -641,8 +668,8 @@ static void render_editor(gui_window_t *window)
         gui_ui_draw_rect(&ui, EDITOR_TREE_WIDTH - 1, body_top, 1,
                          footer_top - body_top, EDITOR_EDGE);
         gui_ui_set_colors(&ui, EDITOR_ACCENT, EDITOR_PANEL);
-        gui_ui_draw_text(&ui, 6, body_top + 4, editor.tree_dir,
-                         EDITOR_TREE_WIDTH - 12, 12, 0);
+        gui_ui_draw_text(&ui, 8, body_top + 1, editor.tree_dir,
+                         EDITOR_TREE_WIDTH - 16, THEME_FONT_HEIGHT, 0);
         tree_rows = (footer_top - body_top - EDITOR_LINE_HEIGHT) / EDITOR_LINE_HEIGHT;
         gui_ui_set_clip(&ui, 0, body_top + EDITOR_LINE_HEIGHT, EDITOR_TREE_WIDTH,
                         footer_top - body_top - EDITOR_LINE_HEIGHT);
@@ -666,10 +693,10 @@ static void render_editor(gui_window_t *window)
                               editor.tree_entries[index].is_dir ? EDITOR_ACCENT
                                                                 : EDITOR_TEXT,
                               EDITOR_PANEL);
-            gui_ui_draw_text(&ui, 8,
+            gui_ui_draw_text(&ui, 10,
                              body_top + EDITOR_LINE_HEIGHT +
-                                 (int)(row * EDITOR_LINE_HEIGHT) + 4,
-                             row_text, EDITOR_TREE_WIDTH - 16, 12, 0);
+                                 (int)(row * EDITOR_LINE_HEIGHT) + 1,
+                             row_text, EDITOR_TREE_WIDTH - 20, THEME_FONT_HEIGHT, 0);
         }
         gui_ui_set_clip(&ui, 0, body_top, width, footer_top - body_top);
     }
@@ -712,14 +739,14 @@ static void render_editor(gui_window_t *window)
         line_buffer[output] = '\0';
         gui_ui_set_colors(&ui, EDITOR_TEXT,
                           line == cursor_line ? EDITOR_CURRENT_LINE : EDITOR_BACKGROUND);
-        gui_ui_draw_text(&ui, text_x, y + 4, line_buffer,
-                         width - text_x - 8, EDITOR_LINE_HEIGHT, 0);
+        gui_ui_draw_text(&ui, text_x, y + 1, line_buffer,
+                         width - text_x - 8, THEME_FONT_HEIGHT, 0);
         if (line == cursor_line && cursor_col >= editor.scroll_column &&
             cursor_col < editor.scroll_column + columns)
         {
             int cursor_x = text_x +
                            (int)(cursor_col - editor.scroll_column) * EDITOR_CHAR_WIDTH;
-            gui_ui_fill_rect(&ui, cursor_x, y + 2, 2, EDITOR_LINE_HEIGHT - 4,
+            gui_ui_fill_rect(&ui, cursor_x, y + 3, 2, EDITOR_LINE_HEIGHT - 6,
                              EDITOR_CURSOR);
         }
 
@@ -743,15 +770,17 @@ static void render_editor(gui_window_t *window)
     append_number(status, sizeof(status), &status_length, cursor_col + 1u);
     gui_ui_set_colors(&ui, editor.dirty ? EDITOR_CURSOR : EDITOR_MUTED,
                       EDITOR_TOOLBAR);
-    gui_ui_draw_text(&ui, 10, footer_top + 8, status, width - 20, 12, 0);
+    gui_ui_draw_text(&ui, 10,
+                     footer_top + (EDITOR_STATUS_HEIGHT - THEME_FONT_HEIGHT) / 2,
+                     status, width - 20, THEME_FONT_HEIGHT, 0);
 
     if (editor.dialog != EDITOR_DIALOG_NONE)
     {
         int panel_width = width - 32;
-        int panel_height = 156;
+        int panel_height = EDITOR_DIALOG_HEIGHT;
         int panel_x = 16;
         int panel_y = (height - panel_height) / 2;
-        int field_y = panel_y + 52;
+        int field_y = panel_y + EDITOR_DIALOG_FIELD_TOP;
         const char *heading = editor.dialog == EDITOR_DIALOG_OPEN
                                   ? "Open a document"
                                   : "Save document as";
@@ -759,17 +788,21 @@ static void render_editor(gui_window_t *window)
                           EDITOR_PANEL, EDITOR_ACCENT);
         gui_ui_set_colors(&ui, EDITOR_TEXT, EDITOR_PANEL);
         gui_ui_draw_text(&ui, panel_x + 16, panel_y + 14, heading,
-                         panel_width - 32, 12, 0);
+                         panel_width - 32, THEME_FONT_HEIGHT, 0);
         gui_ui_set_colors(&ui, EDITOR_MUTED, EDITOR_PANEL);
-        gui_ui_draw_text(&ui, panel_x + 16, panel_y + 34,
+        gui_ui_draw_text(&ui, panel_x + 16, panel_y + 48,
                          "Full path, e.g. /Volumes/Disk0/README.MD",
-                         panel_width - 32, 12, 0);
-        gui_ui_draw_text_field(&ui, panel_x + 12, field_y, panel_width - 24, 24,
-                               editor.dialog_path, (int)editor.dialog_cursor, 1);
+                         panel_width - 32, THEME_FONT_HEIGHT, 0);
+        gui_ui_draw_text_field(&ui, panel_x + 12, field_y, panel_width - 24,
+                               EDITOR_DIALOG_FIELD_HEIGHT, editor.dialog_path,
+                               (int)editor.dialog_cursor, 1);
         gui_ui_set_clip(&ui, 0, 0, width, height);
-        gui_ui_draw_button(&ui, panel_x + 12, panel_y + 112, 72, 28,
+        gui_ui_draw_button(&ui, panel_x + 12, panel_y + EDITOR_DIALOG_BUTTON_TOP,
+                           EDITOR_DIALOG_BUTTON_WIDTH, EDITOR_DIALOG_BUTTON_HEIGHT,
                            editor.dialog == EDITOR_DIALOG_OPEN ? "Open" : "Save", 0);
-        gui_ui_draw_button(&ui, panel_x + 92, panel_y + 112, 72, 28,
+        gui_ui_draw_button(&ui, panel_x + 12 + EDITOR_DIALOG_BUTTON_WIDTH + 12,
+                           panel_y + EDITOR_DIALOG_BUTTON_TOP,
+                           EDITOR_DIALOG_BUTTON_WIDTH, EDITOR_DIALOG_BUTTON_HEIGHT,
                            "Cancel", 0);
     }
 
@@ -1145,12 +1178,13 @@ static void editor_handle_dialog_click(int x, int y, int width, int height)
 {
     int panel_width = width - 32;
     int panel_x = 16;
-    int panel_y = (height - 156) / 2;
+    int panel_y = (height - EDITOR_DIALOG_HEIGHT) / 2;
     int field_x = panel_x + 12;
-    int field_y = panel_y + 52;
-    if (point_in_rect(x, y, field_x, field_y, panel_width - 24, 24))
+    int field_y = panel_y + EDITOR_DIALOG_FIELD_TOP;
+    if (point_in_rect(x, y, field_x, field_y, panel_width - 24,
+                      EDITOR_DIALOG_FIELD_HEIGHT))
     {
-        int visible_chars = (panel_width - 44) / EDITOR_CHAR_WIDTH;
+        int visible_chars = (panel_width - 36) / EDITOR_CHAR_WIDTH;
         uint32_t first_char;
         uint32_t column;
         if (visible_chars < 1)
@@ -1166,9 +1200,12 @@ static void editor_handle_dialog_click(int x, int y, int width, int height)
             editor.dialog_cursor = editor.dialog_length;
         return;
     }
-    if (point_in_rect(x, y, panel_x + 12, panel_y + 112, 72, 28))
+    if (point_in_rect(x, y, panel_x + 12, panel_y + EDITOR_DIALOG_BUTTON_TOP,
+                      EDITOR_DIALOG_BUTTON_WIDTH, EDITOR_DIALOG_BUTTON_HEIGHT))
         editor_confirm_dialog();
-    else if (point_in_rect(x, y, panel_x + 92, panel_y + 112, 72, 28))
+    else if (point_in_rect(x, y, panel_x + 12 + EDITOR_DIALOG_BUTTON_WIDTH + 12,
+                           panel_y + EDITOR_DIALOG_BUTTON_TOP,
+                           EDITOR_DIALOG_BUTTON_WIDTH, EDITOR_DIALOG_BUTTON_HEIGHT))
         editor.dialog = EDITOR_DIALOG_NONE;
 }
 
@@ -1187,42 +1224,50 @@ static void editor_handle_click(gui_window_t *window)
         editor_handle_dialog_click(x, y, (int)window->width, (int)window->height);
         return;
     }
-    if (y >= 8 && y < 32)
+    if (y >= EDITOR_BUTTON_Y && y < EDITOR_BUTTON_Y + EDITOR_BUTTON_HEIGHT)
     {
-        if (point_in_rect(x, y, 10, 8, 48, 24))
-            editor_new_document();
-        else if (point_in_rect(x, y, 64, 8, 54, 24))
-            editor_begin_dialog(EDITOR_DIALOG_OPEN);
-        else if (point_in_rect(x, y, 124, 8, 52, 24))
+        for (size_t b = 0; b < EDITOR_TOOLBAR_BUTTON_COUNT; ++b)
         {
-            if (editor.path[0])
-                (void)editor_save_file(editor.path);
-            else
+            const struct editor_toolbar_button *button = &editor_toolbar_buttons[b];
+            if (!point_in_rect(x, y, button->x, EDITOR_BUTTON_Y, button->width,
+                               EDITOR_BUTTON_HEIGHT))
+                continue;
+            if (b == 0)
+                editor_new_document();
+            else if (b == 1)
+                editor_begin_dialog(EDITOR_DIALOG_OPEN);
+            else if (b == 2)
+            {
+                if (editor.path[0])
+                    (void)editor_save_file(editor.path);
+                else
+                    editor_begin_dialog(EDITOR_DIALOG_SAVE_AS);
+            }
+            else if (b == 3)
                 editor_begin_dialog(EDITOR_DIALOG_SAVE_AS);
-        }
-        else if (point_in_rect(x, y, 182, 8, 68, 24))
-            editor_begin_dialog(EDITOR_DIALOG_SAVE_AS);
-        else if (point_in_rect(x, y, 254, 8, 60, 24))
-            editor_revert();
-        else if (point_in_rect(x, y, 320, 8, 66, 24))
-        {
-            editor.tree_visible = !editor.tree_visible;
-            if (editor.tree_visible)
-                reload_tree();
-            editor_status(editor.tree_visible ? "Folder tree shown"
-                                              : "Folder tree hidden");
+            else if (b == 4)
+                editor_revert();
+            else if (b == 5)
+            {
+                editor.tree_visible = !editor.tree_visible;
+                if (editor.tree_visible)
+                    reload_tree();
+                editor_status(editor.tree_visible ? "Folder tree shown"
+                                                  : "Folder tree hidden");
+            }
+            break;
         }
         return;
     }
     /* File tabs row. */
-    if (y >= 40 && y < 40 + EDITOR_TAB_HEIGHT)
+    if (y >= EDITOR_TAB_Y && y < EDITOR_TAB_Y + EDITOR_TAB_HEIGHT)
     {
         uint32_t slot = (uint32_t)x / EDITOR_TAB_WIDTH;
         uint32_t tab_local_x =
             slot < EDITOR_MAX_BUFFERS ? (uint32_t)x - slot * EDITOR_TAB_WIDTH : 0;
         if (slot < EDITOR_MAX_BUFFERS && editor.buffers[slot].used)
         {
-            if (tab_local_x >= EDITOR_TAB_WIDTH - 22u)
+            if (tab_local_x >= EDITOR_TAB_WIDTH - 36u)
                 close_buffer(slot);
             else
                 activate_buffer(slot);
@@ -1450,11 +1495,11 @@ static int gui_editor_open_internal(const char *path)
         return 0;
     }
 
-    width = framebuffer->width > 840u ? 800u : framebuffer->width - 32u;
-    height = framebuffer->height > 640u ? 560u : framebuffer->height - 64u;
-    if (width < 240u)
+    width = framebuffer->width > 1080u ? 1000u : framebuffer->width - 32u;
+    height = framebuffer->height > 760u ? 660u : framebuffer->height - 64u;
+    if (width < 560u)
         width = framebuffer->width;
-    if (height < 180u)
+    if (height < 360u)
         height = framebuffer->height;
     x = ((int)framebuffer->width - (int)width) / 2;
     y = ((int)framebuffer->height - (int)height) / 2;
@@ -1462,8 +1507,8 @@ static int gui_editor_open_internal(const char *path)
                                       x, y, width, height, editor_window_event);
     if (!editor.window)
         return -1;
-    editor.window->min_width = width < 420u ? width : 420u;
-    editor.window->min_height = height < 280u ? height : 280u;
+    editor.window->min_width = width < 560u ? width : 560u;
+    editor.window->min_height = height < 360u ? height : 360u;
     for (uint32_t i = 0; i < EDITOR_MAX_BUFFERS; ++i)
         clear_buffer(i);
     editor.buffers[0].used = 1; /* tab 0: the starting Untitled document */

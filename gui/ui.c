@@ -1,13 +1,15 @@
 #include "ui.h"
 
 #include "compositor.h"
-#include "fb_font.h"
+#include "font18.h"
 #include "theme.h"
 
 #include <limits.h>
+#include <stddef.h>
 
-#define GUI_UI_GLYPH_WIDTH 8
-#define GUI_UI_GLYPH_HEIGHT 8
+#define GUI_UI_GLYPH_WIDTH THEME_FONT_WIDTH
+#define GUI_UI_GLYPH_HEIGHT THEME_FONT_HEIGHT
+#define GUI_UI_GLYPH_ROW_BYTES GUI_FONT18_ROW_BYTES
 
 static size_t str_len(const char *text);
 
@@ -223,7 +225,7 @@ const uint8_t *gui_theme_glyph(unsigned char value)
 {
     if (value < 32u || value > 127u)
         value = '?';
-    return font8x8_basic[value - 32u];
+    return font18x11[value - 32u];
 }
 
 static const uint8_t *glyph_for(unsigned char value)
@@ -255,11 +257,22 @@ static int64_t multiply_divide(int64_t value, int64_t multiplier, int64_t diviso
     return (((value < 0) != (multiplier < 0)) != (divisor < 0)) ? -result : result;
 }
 
+static uint32_t blend_rgb(uint32_t foreground, uint32_t background, int coverage)
+{
+    uint32_t inverse = (uint32_t)(15 - coverage);
+    uint32_t red = (((foreground >> 16) & 0xFFu) * (uint32_t)coverage +
+                    ((background >> 16) & 0xFFu) * inverse + 7u) / 15u;
+    uint32_t green = (((foreground >> 8) & 0xFFu) * (uint32_t)coverage +
+                      ((background >> 8) & 0xFFu) * inverse + 7u) / 15u;
+    uint32_t blue = ((foreground & 0xFFu) * (uint32_t)coverage +
+                     (background & 0xFFu) * inverse + 7u) / 15u;
+    return (red << 16) | (green << 8) | blue;
+}
+
 static void draw_glyph(gui_ui_t *ui, int x, int y, unsigned char value)
 {
-    /* Write the 8x8 cells directly into the surface. The old path went
-     * through gui_ui_fill_rect for every pixel (64 clipped fill calls per
-     * character), which made terminal apps such as Files crawl. */
+    /* Write one 11x22 cell directly into the surface. Each pixel has a
+     * 4-bit coverage value so the 18px font blends with the background. */
     const uint8_t *glyph = glyph_for(value);
     gfx_surface_t *surface = ui->surface;
     uint32_t foreground = ui->foreground;
@@ -274,19 +287,28 @@ static void draw_glyph(gui_ui_t *ui, int x, int y, unsigned char value)
     {
         int py = y + row;
         uint32_t *line;
-        uint8_t bits;
+        const uint8_t *glyph_row;
         if (py < clip_top || py >= clip_bottom ||
             py < 0 || (uint32_t)py >= surface->height)
             continue;
         line = surface->pixels + (size_t)py * surface->stride;
-        bits = glyph[row];
+        glyph_row = glyph + (size_t)row * GUI_UI_GLYPH_ROW_BYTES;
         for (int col = 0; col < GUI_UI_GLYPH_WIDTH; ++col)
         {
             int px = x + col;
+            uint8_t packed;
+            int coverage;
             if (px < clip_left || px >= clip_right ||
                 px < 0 || (uint32_t)px >= surface->width)
                 continue;
-            line[px] = (bits & (uint8_t)(1u << col)) ? foreground : background;
+            packed = glyph_row[col >> 1];
+            coverage = (col & 1) ? (int)(packed & 0x0Fu) : (int)(packed >> 4);
+            if (coverage == 0)
+                line[px] = background;
+            else if (coverage >= 15)
+                line[px] = foreground;
+            else
+                line[px] = blend_rgb(foreground, background, coverage);
         }
     }
 }
