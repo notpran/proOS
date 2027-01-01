@@ -152,6 +152,10 @@ static int ata_identify(struct ata_device *dev)
 
 static int ata_pio_read(struct ata_device *dev, uint64_t lba, uint32_t count, uint8_t *dst)
 {
+    /* LBA28 mode only addresses 268435456 sectors; reject larger requests
+     * instead of silently wrapping the LBA registers. */
+    if (lba > 0x0FFFFFFFULL || (uint64_t)count > 0x10000000ULL - lba)
+        return -1;
     uint32_t remaining = count;
     while (remaining > 0)
     {
@@ -179,6 +183,8 @@ static int ata_pio_read(struct ata_device *dev, uint64_t lba, uint32_t count, ui
 
 static int ata_pio_write(struct ata_device *dev, uint64_t lba, uint32_t count, const uint8_t *src)
 {
+    if (lba > 0x0FFFFFFFULL || (uint64_t)count > 0x10000000ULL - lba)
+        return -1;
     uint32_t remaining = count;
     while (remaining > 0)
     {

@@ -72,7 +72,8 @@ static int partition_read(struct block_device *device, uint64_t lba, uint32_t co
     struct partition_data *data = (struct partition_data *)device->driver_data;
     if (!data || !data->parent)
         return -1;
-    if (data->lba_length != 0 && lba + count > data->lba_length)
+    if (data->lba_length != 0 &&
+        (lba > data->lba_length || (uint64_t)count > data->lba_length - lba))
         return -1;
     return blockdev_read(data->parent, data->lba_start + lba, count, buffer);
 }
@@ -84,7 +85,8 @@ static int partition_write(struct block_device *device, uint64_t lba, uint32_t c
     struct partition_data *data = (struct partition_data *)device->driver_data;
     if (!data || !data->parent)
         return -1;
-    if (data->lba_length != 0 && lba + count > data->lba_length)
+    if (data->lba_length != 0 &&
+        (lba > data->lba_length || (uint64_t)count > data->lba_length - lba))
         return -1;
     return blockdev_write(data->parent, data->lba_start + lba, count, buffer);
 }

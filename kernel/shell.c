@@ -16,6 +16,7 @@
 #include "memory.h"
 #include "pmd.h"
 #include "pmd_package.h"
+#include "bench.h"
 #include "power.h"
 #include "devmgr.h"
 #include "debug.h"
@@ -1176,6 +1177,7 @@ static void command_help(void)
     vga_write_line("  tasks  - list processes");
     vga_write_line("  proc_count - show active process count");
     vga_write_line("  spawn <n> - stress process creation");
+    vga_write_line("  bench [cpu|ram|disk|net|threads] - run OS micro-benchmarks");
     vga_write_line("  devs   - list devices");
     vga_write_line("  shutdown - power off the system");
 }
@@ -4368,6 +4370,10 @@ static void shell_execute(char *line)
     else if (shell_str_equals(cursor, "shutdown"))
     {
         command_shutdown();
+    }
+    else if (shell_str_equals(cursor, "bench") || shell_str_starts_with(cursor, "bench "))
+    {
+        bench_run(shell_str_equals(cursor, "bench") ? "" : cursor + 6);
     }
     else if (shell_str_equals(cursor, "memdump") || shell_str_starts_with(cursor, "memdump "))
     {
