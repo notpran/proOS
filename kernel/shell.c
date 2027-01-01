@@ -17,6 +17,7 @@
 #include "memory.h"
 #include "pmd.h"
 #include "pmd_package.h"
+#include "bench.h"
 #include "power.h"
 #include "devmgr.h"
 #include "debug.h"
@@ -32,6 +33,7 @@
 #include "dns.h"
 #include "dhcp.h"
 #include "http.h"
+#include "e1000.h"
 #include "paging.h"
 #include "pic.h"
 #include "security.h"
@@ -1382,7 +1384,7 @@ static const struct shell_command_info
     { "mod", "modules: list, load, unload" },
     { "pmdcheck", "validate an ELF32 app image: <file.pmd>" },
     { "run", "run a static ELF32 app: <file.pmd|file.elf>" },
-    { "pkg", "packages: list, install, update" },
+    { "pkg", "packages: list, run, verify, install, update" },
     { "mouse", "tune mouse sensitivity: <1-8>|ps2" },
     { "net", "networking utilities" },
     { "ping", "ping a host or IP: [-c count] <host|ipv4>" },
@@ -1398,6 +1400,7 @@ static const struct shell_command_info
     { "tasks", "list processes" },
     { "proc_count", "show the active process count" },
     { "spawn", "stress test process creation: <n>" },
+    { "bench", "run OS micro-benchmarks: [cpu|ram|disk|net|threads]" },
     { "devs", "list devices" },
     { "shutdown", "power off the system" }
 };
@@ -1722,10 +1725,56 @@ static void command_pkg(const char *arguments)
         pmd_package_list(volume_mount);
         return;
     }
-    if (!shell_str_equals(operation, "install") &&
-        !shell_str_equals(operation, "update"))
+    if (shell_str_equals(operation, "run") || shell_str_equals(operation, "launch"))
     {
-        vga_write_line("Usage: pkg list [/Volumes/DiskN] | pkg install <bundle> [/Volumes/DiskN] | pkg update <bundle-or-repository> [/Volumes/DiskN]");
+        char id[16];
+        size_t id_length = 0;
+        while (cursor[id_length] && cursor[id_length] != ' ' &&
+               id_length + 1u < sizeof(id))
+        {
+            id[id_length] = cursor[id_length];
+            ++id_length;
+        }
+        id[id_length] = '\0';
+        if (id_length == 0)
+        {
+            vga_write_line("Usage: pkg run <id> [/Volumes/DiskN]");
+            return;
+        }
+        cursor = skip_spaces(cursor + id_length);
+        const char *volume_mount = NULL;
+        if (*cursor)
+        {
+            size_t volume_length = 0;
+            while (cursor[volume_length] && cursor[volume_length] != ' ' &&
+                   volume_length + 1u < sizeof(volume))
+            {
+                volume[volume_length] = cursor[volume_length];
+                ++volume_length;
+            }
+            volume[volume_length] = '\0';
+            if (volume_length == 0 || *skip_spaces(cursor + volume_length))
+            {
+                vga_write_line("pkg: expected one optional volume mount path.");
+                return;
+            }
+            volume_mount = resolve_absolute_path(volume, absolute_volume,
+                                                 sizeof(absolute_volume));
+            if (!volume_mount)
+            {
+                vga_write_line("pkg: invalid volume mount path.");
+                return;
+            }
+        }
+        pmd_package_launch_id(id, volume_mount);
+        return;
+    }
+    if (!shell_str_equals(operation, "install") &&
+        !shell_str_equals(operation, "update") &&
+        !shell_str_equals(operation, "verify"))
+    {
+        vga_write_line("Usage: pkg list [volume] | pkg run <id> [volume] | pkg verify <bundle>");
+        vga_write_line("       pkg install <bundle> [volume] | pkg update <bundle-or-repo> [volume]");
         return;
     }
 
@@ -1776,6 +1825,8 @@ static void command_pkg(const char *arguments)
     }
     if (shell_str_equals(operation, "install"))
         pmd_package_install(resolved, volume_mount);
+    else if (shell_str_equals(operation, "verify"))
+        pmd_package_verify(resolved);
     else
         pmd_package_update(resolved, volume_mount);
 }
@@ -3038,6 +3089,33 @@ static void command_net_list(void)
         buffer_append(line, &pos, sizeof(line), macbuf);
         line[pos] = '\0';
         vga_write_line(line);
+
+        char info[128];
+        size_t ipos = 0;
+        uint8_t ip[4];
+        uint8_t gw[4];
+        uint8_t dns[4];
+        char ip_text[32];
+        char gw_text[32];
+        char dns_text[32];
+        ipv4_get_address(ip);
+        ipv4_get_gateway(gw);
+        dns_get_server(dns);
+        format_ipv4_address(ip, ip_text, sizeof(ip_text));
+        format_ipv4_address(gw, gw_text, sizeof(gw_text));
+        format_ipv4_address(dns, dns_text, sizeof(dns_text));
+        buffer_append(info, &ipos, sizeof(info), "    link=");
+        buffer_append(info, &ipos, sizeof(info), e1000_link_up() ? "up" : "down");
+        buffer_append(info, &ipos, sizeof(info), " ip=");
+        buffer_append(info, &ipos, sizeof(info), ip_text);
+        buffer_append(info, &ipos, sizeof(info), " gw=");
+        buffer_append(info, &ipos, sizeof(info), gw_text);
+        buffer_append(info, &ipos, sizeof(info), " dns=");
+        buffer_append(info, &ipos, sizeof(info), dns_text);
+        buffer_append(info, &ipos, sizeof(info), " dhcp=");
+        buffer_append(info, &ipos, sizeof(info), dhcp_is_configured() ? "yes" : "no");
+        info[ipos] = '\0';
+        vga_write_line(info);
     }
 }
 
@@ -3691,7 +3769,7 @@ static void command_net_http(const char *args)
     int status = 0;
     int from_cache = 0;
     size_t pages_before = paging_pages_in_use();
-    int rc = http_get(dev, url, body, 3u * PAGING_PAGE_SIZE, &body_len, &status, 1, &from_cache);
+    int rc = http_get(dev, url, body, 3u * PAGING_PAGE_SIZE, &body_len, &status, 1, &from_cache, NULL, 0);
     if (rc < 0)
     {
         char err_buf[32];
@@ -5112,6 +5190,10 @@ static void shell_execute(char *line)
     else if (shell_str_equals(cursor, "shutdown"))
     {
         command_shutdown();
+    }
+    else if (shell_str_equals(cursor, "bench") || shell_str_starts_with(cursor, "bench "))
+    {
+        bench_run(shell_str_equals(cursor, "bench") ? "" : cursor + 6);
     }
     else if (shell_str_equals(cursor, "memdump") || shell_str_starts_with(cursor, "memdump "))
     {

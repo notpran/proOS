@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory() as tmp:
         "-m", "256",  # proOS targets a 256 MiB machine (see kernel/memory.c)
         "-vga", "none",
         "-device", "virtio-gpu-pci",
+        "-device", "e1000,netdev=net0",
+        "-netdev", "user,id=net0",
         "-drive", f"format=raw,file={img}",
         "-display", "none",
         "-serial", "stdio",
@@ -53,6 +55,8 @@ with tempfile.TemporaryDirectory() as tmp:
         ("Double-buffered scanout", "virtio-gpu: double-buffered scanout enabled" in out),
         ("No Virtio queue timeout", "queue submit timed out" not in out),
         ("No descriptor mismatch", "descriptor id mismatch" not in out),
+        ("e1000 link up", "e1000: link up" in out),
+        ("DHCP lease configured", "netd: DHCP lease configured" in out),
         ("No kernel ERROR logs", " ERROR (" not in out),
         ("No CPU triple fault", "Triple fault" not in err),
         ("Screenshot captured", os.path.exists(ppm_path) and os.path.getsize(ppm_path) > 1000),

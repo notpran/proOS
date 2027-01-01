@@ -139,6 +139,8 @@ KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/pmd.o \
 		   $(BUILD_DIR)/pmd_package.o \
 		   $(BUILD_DIR)/shell.o \
+		   $(BUILD_DIR)/bench.o \
+		   $(BUILD_DIR)/sha256.o \
 		   $(BUILD_DIR)/ramfs.o \
 		   $(BUILD_DIR)/devmgr.o \
 		   $(BUILD_DIR)/spinlock.o \
@@ -210,7 +212,7 @@ $(EMBEDDED_FONT_OBJ): $(EMBEDDED_FONT) | $(BUILD_DIR)
 	$(OBJCOPY) -I binary -O elf32-i386 -B i386 --rename-section .data=.rodata,alloc,load,readonly,data,contents $< $@
 endif
 
-.PHONY: all clean run-qemu run-qemu-virtio run-qemu-virtio-serial run-debug run-debug-virtio run-gdb gdb gdb-run qemu-test test iso app FORCE
+.PHONY: all clean run-qemu run-qemu-virtio run-qemu-virtio-serial run-debug run-debug-virtio run-gdb gdb gdb-run qemu-test test iso app pmdtool FORCE
  
 all: $(DISK_IMG)
 
@@ -379,6 +381,13 @@ test: $(BUILD_DIR)/test_memory
 
 $(BUILD_DIR)/test_memory: tests/test_memory.c tests/test_framework.h kernel/memory.c kernel/memory.h | $(BUILD_DIR)
 	$(HOST_CC) $(TEST_CFLAGS) -DHEAP_SIZE_BYTES='(4u * 1024u * 1024u)' tests/test_memory.c kernel/memory.c -o $@
+
+PMD_TOOL := $(BUILD_DIR)/pmdtool$(EXEEXT)
+
+$(PMD_TOOL): tools/pmdtool.c kernel/sha256.c kernel/sha256.h | $(BUILD_DIR)
+	$(HOST_CC) -O2 -Wall -Wextra -idirafter kernel -o $@ tools/pmdtool.c kernel/sha256.c
+
+pmdtool: $(PMD_TOOL)
 
 clean:
 	rm -rf $(BUILD_DIR)

@@ -21,8 +21,21 @@ enum pmd_syscall_number
     PMD_SYS_PACKAGE_UPDATE = 29,
     PMD_SYS_FILE_LIST = 30,
     PMD_SYS_FILE_MKDIR = 31,
-    PMD_SYS_FILE_REMOVE = 35
+    PMD_SYS_FILE_REMOVE = 35,
+    PMD_SYS_NET_HTTP = 36,
+    PMD_SYS_NET_INFO = 37
 };
+
+/* Return codes for pmd_net_http(). */
+#define PMD_NET_ERR_ARGS     (-1)
+#define PMD_NET_ERR_NO_NIC   (-2)
+#define PMD_NET_ERR_HTTPS    (-3)
+#define PMD_NET_ERR_DNS      (-4)
+#define PMD_NET_ERR_CONNECT  (-5)
+#define PMD_NET_ERR_IO       (-6)
+#define PMD_NET_ERR_MEM      (-7)
+#define PMD_NET_ERR_BUSY     (-8)
+#define PMD_NET_ERR_REDIRECT (-9)
 
 #define PMD_KEY_ARROW_UP 0x80u
 #define PMD_KEY_ARROW_DOWN 0x81u
@@ -149,6 +162,26 @@ static inline int32_t pmd_file_remove(const char *path)
 {
     return pmd_syscall(PMD_SYS_FILE_REMOVE, 1,
                        (uint32_t)(uintptr_t)path, 0);
+}
+
+/* HTTP/1.0 GET over the kernel TCP stack. Returns the body length on
+ * success, or a PMD_NET_ERR_* code. status_out may be NULL. */
+static inline int32_t pmd_net_http(const char *url, char *buffer,
+                                   uint32_t capacity, int32_t *status_out)
+{
+    return pmd_syscall4(PMD_SYS_NET_HTTP, 4,
+                        (uint32_t)(uintptr_t)url,
+                        (uint32_t)(uintptr_t)buffer,
+                        capacity,
+                        (uint32_t)(uintptr_t)status_out);
+}
+
+/* Write a short text report about the network interface. Returns the
+ * number of bytes written, or a negative error code. */
+static inline int32_t pmd_net_info(char *buffer, uint32_t capacity)
+{
+    return pmd_syscall(PMD_SYS_NET_INFO, 2,
+                       (uint32_t)(uintptr_t)buffer, capacity);
 }
 
 static inline void pmd_exit(int32_t status)

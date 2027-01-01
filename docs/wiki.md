@@ -306,7 +306,8 @@ Your data:
 | `/Temp/` | scratch (wiki page, app scratch files) |
 
 Networking (kernel stack, QEMU user-net: DHCP `10.0.2.15/24`, gateway/DNS
-`10.0.2.2`/`10.0.2.3`, host at `10.0.2.2`):
+`10.0.2.2`/`10.0.2.3`, host at `10.0.2.2`). `netd` installs a DHCP lease at
+boot, and `net list` shows link/IP/gateway/DNS/DHCP state:
 
 ```text
 net dhcp                        lease IP/netmask/gateway/DNS
