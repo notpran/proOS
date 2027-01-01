@@ -29,4 +29,10 @@ int pmd_package_enumerate(const char *volume_mount,
 /* Load and start the ELF image at an absolute bundle entry path in Ring 3. */
 int pmd_package_launch(const char *entry_path);
 
+/* Find an installed package by ID, verify ELF/SHA-256, then launch it. */
+int pmd_package_launch_id(const char *id, const char *volume_mount);
+
+/* Validate a bundle's manifest, ELF entry and optional SHA-256 digest. */
+int pmd_package_verify(const char *bundle_path);
+
 #endif

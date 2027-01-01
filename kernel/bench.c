@@ -188,7 +188,7 @@ static void bench_cpu(uint64_t hz)
 
     uint64_t cycles = (t1 > t0) ? (t1 - t0) : 0;
     uint64_t cycles_per_op = bench_divmod(cycles, BENCH_CPU_ITERS, NULL);
-    bench_report("ALU operations", BENCH_CPU_ITERS, "iterations (xorshift/LGC mix)");
+    bench_report("ALU operations", BENCH_CPU_ITERS, "iterations (LCG loop)");
     bench_report("cycles per op", cycles_per_op, "cycles");
     if (cycles > 0 && hz > 0)
     {

@@ -3,6 +3,7 @@
 #include "memory.h"
 #include "pmd.h"
 #include "proc.h"
+#include "sha256.h"
 #include "vfs.h"
 #include "vga.h"
 
@@ -23,6 +24,7 @@ struct package_manifest
     char version[8];
     char entry[64];
     char icon[64];
+    char sha256[SHA256_HEX_SIZE + 1];
     uint16_t version_parts[3];
 };
 
@@ -265,6 +267,7 @@ static int package_manifest_parse(const char *path, struct package_manifest *man
     manifest->version[0] = '\0';
     manifest->entry[0] = '\0';
     manifest->icon[0] = '\0';
+    manifest->sha256[0] = '\0';
 
     char *line = contents;
     char *end = contents + length;
@@ -324,6 +327,22 @@ static int package_manifest_parse(const char *path, struct package_manifest *man
                     goto done;
                 seen |= 32u;
             }
+            else if (package_text_equal(line, "sha256"))
+            {
+                /* Optional: hex SHA-256 of the entry executable. */
+                if ((seen & 64u) || package_strlen(value) != SHA256_HEX_SIZE ||
+                    package_copy_text(manifest->sha256, sizeof(manifest->sha256), value) < 0)
+                    goto done;
+                for (size_t i = 0; i < SHA256_HEX_SIZE; ++i)
+                {
+                    char ch = value[i];
+                    if (!((ch >= '0' && ch <= '9') ||
+                          (ch >= 'a' && ch <= 'f') ||
+                          (ch >= 'A' && ch <= 'F')))
+                        goto done;
+                }
+                seen |= 64u;
+            }
             else
             {
                 goto done;
@@ -376,7 +395,16 @@ static int package_bundle_valid(const char *path, struct package_manifest *manif
     image_size = vfs_read_path(entry_path, image, VFS_INLINE_CAP);
     if (image_size > 0 && (size_t)image_size < VFS_INLINE_CAP &&
         pmd_validate_elf32(image, (size_t)image_size, &info) == 0)
+    {
         result = 0;
+        if (manifest->sha256[0] != '\0')
+        {
+            uint8_t digest[SHA256_DIGEST_SIZE];
+            sha256_compute(image, (size_t)image_size, digest);
+            if (!sha256_matches_hex(digest, manifest->sha256))
+                result = -1;
+        }
+    }
     kfree(image);
     return result;
 }
@@ -960,6 +988,92 @@ int pmd_package_enumerate(const char *volume_mount,
     }
     kfree(listing);
     *count = found;
+    return 0;
+}
+
+int pmd_package_launch_id(const char *id, const char *volume_mount)
+{
+    char package_root[VFS_MAX_PATH];
+    char app_name[13];
+    char app_path[VFS_MAX_PATH];
+    char version_name[9];
+    char version_path[VFS_MAX_PATH];
+    char manifest_path[VFS_MAX_PATH];
+    char entry_path[VFS_MAX_PATH];
+    char version[8];
+    uint16_t parts[3];
+    struct package_manifest manifest;
+
+    if (!id || !package_identifier_valid(id))
+    {
+        vga_write_line("pkg: invalid package id.");
+        return -1;
+    }
+    if (package_selected_root(volume_mount, package_root, sizeof(package_root)) < 0)
+    {
+        vga_write_line("pkg: selected volume is not mounted in VFS.");
+        return -1;
+    }
+
+    size_t id_length = package_strlen(id);
+    for (size_t i = 0; i < id_length; ++i)
+        app_name[i] = package_to_upper(id[i]);
+    app_name[id_length] = '\0';
+    if (id_length + 5u > sizeof(app_name))
+    {
+        vga_write_line("pkg: package id too long.");
+        return -1;
+    }
+    app_name[id_length++] = '.';
+    app_name[id_length++] = 'P';
+    app_name[id_length++] = 'M';
+    app_name[id_length++] = 'D';
+    app_name[id_length] = '\0';
+
+    if (package_join_path(app_path, sizeof(app_path), package_root, app_name) < 0 ||
+        package_read_current(app_path, version, parts) < 0)
+    {
+        vga_write_line("pkg: package is not installed.");
+        return -1;
+    }
+    if (package_version_directory(version, version_name) < 0 ||
+        package_join_path(version_path, sizeof(version_path), app_path, "VERSIONS") < 0 ||
+        package_join_path(version_path, sizeof(version_path), version_path, version_name) < 0 ||
+        package_join_path(manifest_path, sizeof(manifest_path), version_path,
+                          PMD_PACKAGE_MANIFEST) < 0 ||
+        package_manifest_parse(manifest_path, &manifest) < 0 ||
+        package_bundle_valid(version_path, &manifest) < 0 ||
+        package_join_path(entry_path, sizeof(entry_path), version_path, manifest.entry) < 0)
+    {
+        vga_write_line("pkg: installed package failed validation (manifest, ELF or SHA-256).");
+        return -1;
+    }
+
+    if (pmd_package_launch(entry_path) < 0)
+    {
+        vga_write_line("pkg: failed to load or start the application.");
+        return -1;
+    }
+    vga_write("pkg: launched ");
+    vga_write(manifest.name);
+    vga_write(" ");
+    vga_write_line(manifest.version);
+    return 0;
+}
+
+int pmd_package_verify(const char *bundle_path)
+{
+    struct package_manifest manifest;
+    if (!bundle_path || !package_is_bundle_name(bundle_path) ||
+        package_bundle_valid(bundle_path, &manifest) < 0)
+    {
+        vga_write_line("pkg: verify FAILED (manifest, ELF or SHA-256 mismatch).");
+        return -1;
+    }
+    if (manifest.sha256[0] != '\0')
+        vga_write_line("pkg: verify OK (ELF valid, SHA-256 matches).");
+    else
+        vga_write_line("pkg: verify OK (ELF valid; manifest has no sha256).");
     return 0;
 }
 
