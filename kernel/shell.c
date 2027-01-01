@@ -33,6 +33,7 @@
 #include "dns.h"
 #include "dhcp.h"
 #include "http.h"
+#include "e1000.h"
 #include "paging.h"
 #include "pic.h"
 #include "security.h"
@@ -3088,6 +3089,33 @@ static void command_net_list(void)
         buffer_append(line, &pos, sizeof(line), macbuf);
         line[pos] = '\0';
         vga_write_line(line);
+
+        char info[128];
+        size_t ipos = 0;
+        uint8_t ip[4];
+        uint8_t gw[4];
+        uint8_t dns[4];
+        char ip_text[32];
+        char gw_text[32];
+        char dns_text[32];
+        ipv4_get_address(ip);
+        ipv4_get_gateway(gw);
+        dns_get_server(dns);
+        format_ipv4_address(ip, ip_text, sizeof(ip_text));
+        format_ipv4_address(gw, gw_text, sizeof(gw_text));
+        format_ipv4_address(dns, dns_text, sizeof(dns_text));
+        buffer_append(info, &ipos, sizeof(info), "    link=");
+        buffer_append(info, &ipos, sizeof(info), e1000_link_up() ? "up" : "down");
+        buffer_append(info, &ipos, sizeof(info), " ip=");
+        buffer_append(info, &ipos, sizeof(info), ip_text);
+        buffer_append(info, &ipos, sizeof(info), " gw=");
+        buffer_append(info, &ipos, sizeof(info), gw_text);
+        buffer_append(info, &ipos, sizeof(info), " dns=");
+        buffer_append(info, &ipos, sizeof(info), dns_text);
+        buffer_append(info, &ipos, sizeof(info), " dhcp=");
+        buffer_append(info, &ipos, sizeof(info), dhcp_is_configured() ? "yes" : "no");
+        info[ipos] = '\0';
+        vga_write_line(info);
     }
 }
 
@@ -3741,7 +3769,7 @@ static void command_net_http(const char *args)
     int status = 0;
     int from_cache = 0;
     size_t pages_before = paging_pages_in_use();
-    int rc = http_get(dev, url, body, 3u * PAGING_PAGE_SIZE, &body_len, &status, 1, &from_cache);
+    int rc = http_get(dev, url, body, 3u * PAGING_PAGE_SIZE, &body_len, &status, 1, &from_cache, NULL, 0);
     if (rc < 0)
     {
         char err_buf[32];

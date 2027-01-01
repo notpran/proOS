@@ -16,7 +16,12 @@ It boots a freestanding kernel, initializes a VBE framebuffer desktop when avail
 - A graphical Editor window launched from the installed Editor dock tile. It
   supports ordinary text editing and files under `/Users/` and `/Temp/`.
 - Static ELF32/i386 native apps in a limited Ring 3 runtime, with a small
-  syscall SDK for TTY, file, and package-manager operations.
+  syscall SDK for TTY, file, package-manager, and network operations.
+- Browser can load local files and remote `http://` pages through the kernel
+  TCP/HTTP stack; bare hostnames default to `http://`. HTTPS shows a clear
+  message because proOS has no TLS stack yet.
+- e1000 network card with automatic DHCP at boot, DNS, ICMP, TCP, and HTTP/1.0
+  commands in the shell (`net list`, `net dhcp`, `net dns`, `net http`).
 - Shell `bench [cpu|ram|disk|net|threads]` micro-benchmark suite.
 - Manifest SHA-256 verification for package bundles, `pkg run <id>` and
   `pkg verify <bundle>` commands, plus the host `pmdtool` utility.

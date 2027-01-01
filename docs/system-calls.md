@@ -46,6 +46,8 @@ for kernel/service code.
 | 27 | `SYS_PMD_PACKAGE_LIST` | Optional absolute VFS volume path; omit it to use the default package volume. Prints the list to the app terminal and returns the package-manager status. SDK: `pmd_package_list`. |
 | 28 | `SYS_PMD_PACKAGE_INSTALL` | Absolute VFS path to a local `.PMD` bundle; optional second argument is an absolute install-volume mount path. Returns the package-manager status. SDK: `pmd_package_install` uses the default volume. |
 | 29 | `SYS_PMD_PACKAGE_UPDATE` | Absolute VFS path to a bundle or repository; optional second argument is an absolute install-volume mount path. Returns the package-manager status. SDK: `pmd_package_update` uses the default volume. |
+| 36 | `SYS_PMD_NET_HTTP` | `url`, writable `buffer`, `capacity`, optional writable `status`. Runs an HTTP/1.0 GET through the kernel TCP/HTTP stack (DHCP runs on first use). Returns body length, or `PMD_NET_ERR_*` (`-1` args, `-2` no NIC, `-3` HTTPS, `-4` DNS, `-5` connect, `-6` I/O, `-7` memory/size, `-8` busy, `-9` redirect to HTTPS). Follows up to two HTTP redirects. SDK: `pmd_net_http`. |
+| 37 | `SYS_PMD_NET_INFO` | Writable `buffer`, `capacity` (16–4096). Writes a text report with interface name, MAC, link state, IPv4/netmask/gateway/DNS, and DHCP state. SDK: `pmd_net_info`. |
 
 The SDK's key codes are in `apps/sdk/proos.h`: arrows, Page Up/Down, Home,
 End, Delete, F1, F2, F10, and Escape have `PMD_KEY_*` constants. Printable

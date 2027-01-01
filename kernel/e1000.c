@@ -224,13 +224,13 @@ static uint32_t e1000_poll_rx(struct e1000_device *dev, struct net_device *netde
         desc->errors = 0;
         desc->checksum = 0;
 
-        /* Advance head first, then hand the next slot index to hardware.
-         * RDT is the stop index for the RX ring: writing the new head frees
-         * the descriptor just consumed (the old code wrote the consumed
-         * index, leaving one descriptor owned by the NIC). */
-        dev->rx_head = (dev->rx_head + 1u) % E1000_NUM_RX_DESC;
+        /* Give the consumed descriptor back to the NIC. RDT is the last
+         * descriptor available to hardware, so it must name the slot we
+         * just cleared (the consumed index), not the next head index.
+         * Writing next head here stalls RX after one frame (DHCP timeout). */
         dev->rx_tail = dev->rx_head;
         e1000_reg_write(dev, E1000_REG_RDT, dev->rx_tail);
+        dev->rx_head = (dev->rx_head + 1u) % E1000_NUM_RX_DESC;
         ++processed;
     }
 
