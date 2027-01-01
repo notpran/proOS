@@ -4,10 +4,12 @@
 
 proOS supports installing and versioning local PMD directory bundles on the
 boot volume. Installation copies package files and validates the declared
-ELF32/i386 entry image. `run` can load a raw `.pmd` or `.elf` file into the
-limited Ring 3 runtime; it does not take a bundle directory or a package ID.
-The desktop dock enumerates installed bundles and launches their active entry
-images. The Editor dock tile is a special case that opens the built-in
+ELF32/i386 entry image. If the manifest has a `sha256` line, the entry image
+must match that digest on verify, install, update and launch. `pkg run <id>`
+resolves the installed package's `CURRENT.INI` pointer and starts its entry in
+the limited Ring 3 runtime. `run` still loads a raw `.pmd` or `.elf` image by
+path. The desktop dock enumerates installed bundles and launches their active
+entry images. The Editor dock tile is a special case that opens the built-in
 graphical editor. The desktop and Terminal remain kernel-owned components.
 
 ## Bundle layout
@@ -33,7 +35,10 @@ id=hello
 name=Hello
 version=0.1.0
 entry=BIN/HELLO.ELF
+sha256=<64 hex characters>
 ```
+
+`sha256` is optional and, when present, is the hex SHA-256 of the entry image.
 
 `id` is 1-8 ASCII letters, digits, `_`, or `-`. `version` has one to three
 numeric dot-separated components, each fitting in 16 bits; its full spelling
@@ -101,6 +106,9 @@ syscalls.
 - `pkg update <bundle-or-repository-path> [volume-mount]` updates one package, or
   scans direct `.PMD` subdirectories and updates installed packages when a
   higher version is available.
+- `pkg run <id> [volume-mount]` validates and launches an installed package.
+- `pkg verify <bundle-path>` validates the manifest, ELF entry and optional
+  SHA-256 without installing.
 
 Package file operations yield between entries so the GUI and other processes
 remain responsive during installs and updates.
@@ -115,8 +123,10 @@ Installed bundles are stored under `<volume-mount>/Apps/<ID>.PMD/`. Each
 version is copied under `VERSIONS/`; the bundle's `CURRENT.INI` selects the
 active version. A new version is copied before that pointer is changed, so a
 failed copy does not replace the previous active version. The manager does not
-resolve dependencies, access network repositories, verify signatures, remove
-packages, or launch by package ID. Use only trusted local package directories.
+resolve dependencies, access network repositories, remove packages, or verify
+cryptographic signatures. SHA-256 detects corruption or a manifest/entry
+mismatch, but it is not a signature: anyone who can edit the bundle can also
+update the manifest digest. Use only trusted local package directories.
 
 Physical partitions discovered by `volmgr` are inventory records only; the
 current FAT filesystem layer does not mount arbitrary partition devices as
@@ -127,6 +137,8 @@ the selector does not make an unmounted physical partition available.
 ## Compatibility
 
 `pmdcheck <file.pmd>` validates a raw ELF32/i386 image without executing it.
+The host-side `pmdtool` (built with `make pmdtool`) lists, searches, queries,
+verifies, compiles and packs bundles. See [pmdtool.md](pmdtool.md).
 `run <file.pmd|file.elf>` executes a raw image through the current restricted
 Ring 3 runtime. A `.PMD` directory is a package bundle and is not itself an
 executable image.

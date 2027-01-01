@@ -17,6 +17,7 @@
 #include "memory.h"
 #include "pmd.h"
 #include "pmd_package.h"
+#include "bench.h"
 #include "power.h"
 #include "devmgr.h"
 #include "debug.h"
@@ -1382,7 +1383,7 @@ static const struct shell_command_info
     { "mod", "modules: list, load, unload" },
     { "pmdcheck", "validate an ELF32 app image: <file.pmd>" },
     { "run", "run a static ELF32 app: <file.pmd|file.elf>" },
-    { "pkg", "packages: list, install, update" },
+    { "pkg", "packages: list, run, verify, install, update" },
     { "mouse", "tune mouse sensitivity: <1-8>|ps2" },
     { "net", "networking utilities" },
     { "ping", "ping a host or IP: [-c count] <host|ipv4>" },
@@ -1398,6 +1399,7 @@ static const struct shell_command_info
     { "tasks", "list processes" },
     { "proc_count", "show the active process count" },
     { "spawn", "stress test process creation: <n>" },
+    { "bench", "run OS micro-benchmarks: [cpu|ram|disk|net|threads]" },
     { "devs", "list devices" },
     { "shutdown", "power off the system" }
 };
@@ -1722,10 +1724,56 @@ static void command_pkg(const char *arguments)
         pmd_package_list(volume_mount);
         return;
     }
-    if (!shell_str_equals(operation, "install") &&
-        !shell_str_equals(operation, "update"))
+    if (shell_str_equals(operation, "run") || shell_str_equals(operation, "launch"))
     {
-        vga_write_line("Usage: pkg list [/Volumes/DiskN] | pkg install <bundle> [/Volumes/DiskN] | pkg update <bundle-or-repository> [/Volumes/DiskN]");
+        char id[16];
+        size_t id_length = 0;
+        while (cursor[id_length] && cursor[id_length] != ' ' &&
+               id_length + 1u < sizeof(id))
+        {
+            id[id_length] = cursor[id_length];
+            ++id_length;
+        }
+        id[id_length] = '\0';
+        if (id_length == 0)
+        {
+            vga_write_line("Usage: pkg run <id> [/Volumes/DiskN]");
+            return;
+        }
+        cursor = skip_spaces(cursor + id_length);
+        const char *volume_mount = NULL;
+        if (*cursor)
+        {
+            size_t volume_length = 0;
+            while (cursor[volume_length] && cursor[volume_length] != ' ' &&
+                   volume_length + 1u < sizeof(volume))
+            {
+                volume[volume_length] = cursor[volume_length];
+                ++volume_length;
+            }
+            volume[volume_length] = '\0';
+            if (volume_length == 0 || *skip_spaces(cursor + volume_length))
+            {
+                vga_write_line("pkg: expected one optional volume mount path.");
+                return;
+            }
+            volume_mount = resolve_absolute_path(volume, absolute_volume,
+                                                 sizeof(absolute_volume));
+            if (!volume_mount)
+            {
+                vga_write_line("pkg: invalid volume mount path.");
+                return;
+            }
+        }
+        pmd_package_launch_id(id, volume_mount);
+        return;
+    }
+    if (!shell_str_equals(operation, "install") &&
+        !shell_str_equals(operation, "update") &&
+        !shell_str_equals(operation, "verify"))
+    {
+        vga_write_line("Usage: pkg list [volume] | pkg run <id> [volume] | pkg verify <bundle>");
+        vga_write_line("       pkg install <bundle> [volume] | pkg update <bundle-or-repo> [volume]");
         return;
     }
 
@@ -1776,6 +1824,8 @@ static void command_pkg(const char *arguments)
     }
     if (shell_str_equals(operation, "install"))
         pmd_package_install(resolved, volume_mount);
+    else if (shell_str_equals(operation, "verify"))
+        pmd_package_verify(resolved);
     else
         pmd_package_update(resolved, volume_mount);
 }
@@ -5112,6 +5162,10 @@ static void shell_execute(char *line)
     else if (shell_str_equals(cursor, "shutdown"))
     {
         command_shutdown();
+    }
+    else if (shell_str_equals(cursor, "bench") || shell_str_starts_with(cursor, "bench "))
+    {
+        bench_run(shell_str_equals(cursor, "bench") ? "" : cursor + 6);
     }
     else if (shell_str_equals(cursor, "memdump") || shell_str_starts_with(cursor, "memdump "))
     {
