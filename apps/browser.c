@@ -6,9 +6,7 @@
  *   - Simple HTML renderer (strips tags, extracts <title>, <h1>-<h3>,
  *     <li>, <p>, <br>, and numbered <a href="..."> links [1]..[9])
  *   - History stack (Back 'b', Forward 'f'), Reload 'r', URL bar 'g'
- *   - Remote HTTP/1.0 pages through the kernel TCP stack (pmd_net_http)
- *   - Bare hostnames like example.com default to http://
- *   - HTTPS shows an honest message (proOS has no TLS stack yet)
+ *   - Honest offline status for http:// and https:// (no Ring 3 TCP/TLS yet)
  */
 #include "sdk/proos.h"
 
@@ -91,48 +89,6 @@ static int s_starts(const char *s, const char *p)
         ++i;
     }
     return 1;
-}
-
-static void s_concat(char *dst, uint32_t cap, const char *a, const char *b)
-{
-    uint32_t pos = 0;
-    if (!cap)
-        return;
-    while (*a && pos + 1u < cap)
-        dst[pos++] = *a++;
-    while (*b && pos + 1u < cap)
-        dst[pos++] = *b++;
-    dst[pos] = '\0';
-}
-
-static void normalize_url(const char *input, char *out, uint32_t cap)
-{
-    const char *p = input;
-    while (*p == ' ' || *p == '\t')
-        ++p;
-    uint32_t len = s_len(p);
-    while (len > 0 && (p[len - 1u] == ' ' || p[len - 1u] == '\t'))
-        --len;
-    char trimmed[BR_URL_CAP];
-    uint32_t copy = len < sizeof(trimmed) - 1u ? len : sizeof(trimmed) - 1u;
-    for (uint32_t i = 0; i < copy; ++i)
-        trimmed[i] = p[i];
-    trimmed[copy] = '\0';
-
-    if (copy == 0 || s_starts(trimmed, "about:") ||
-        s_starts(trimmed, "file://") || s_starts(trimmed, "http://") ||
-        s_starts(trimmed, "https://"))
-        s_copy(out, cap, trimmed);
-    else if (trimmed[0] == '/')
-    {
-        s_copy(out, cap, "file://");
-        s_concat(out, cap, out, trimmed);
-    }
-    else
-    {
-        s_copy(out, cap, "http://");
-        s_concat(out, cap, out, trimmed);
-    }
 }
 
 static char to_lower(char c)
@@ -520,9 +476,6 @@ static void render_html_to_text(const char *html)
 
 static void load_url(const char *url, int push_hist)
 {
-    char normalized[BR_URL_CAP];
-    normalize_url(url, normalized, sizeof(normalized));
-    url = normalized;
     s_copy(cur_url, sizeof(cur_url), url);
     scroll_row = 0;
     link_count = 0;
@@ -592,14 +545,6 @@ static void load_url(const char *url, int push_hist)
             "<li>Apps: PMD bundles (hello, editor, terminal, files, browser)</li>"
             "<li>Run 'about' in shell for live CPU, RAM, Disk, FPS stats.</li><br>"
             "<p><a href=\"about:proos\">Back to Home</a></p>");
-        char netinfo[320];
-        int32_t nlen = pmd_net_info(netinfo, sizeof(netinfo));
-        if (nlen > 0)
-        {
-            uint32_t npos = s_len(text_buf);
-            append_text(text_buf, &npos, sizeof(text_buf), "\nNetwork interface:\n");
-            append_text(text_buf, &npos, sizeof(text_buf), netinfo);
-        }
         return;
     }
 
@@ -637,103 +582,14 @@ static void load_url(const char *url, int push_hist)
         return;
     }
 
-    if (s_starts(url, "https://"))
+    if (s_starts(url, "http://") || s_starts(url, "https://"))
     {
-        s_copy(page_title, sizeof(page_title), "HTTPS");
+        s_copy(page_title, sizeof(page_title), "Offline");
         s_copy(text_buf, sizeof(text_buf),
-               "HTTPS is not supported yet.\n"
-               "proOS has no TLS stack. Use an http:// URL,\n"
-               "file:///path, or about:proos.\n");
-        status_msg = "HTTPS unsupported";
-        return;
-    }
-
-    if (s_starts(url, "http://"))
-    {
-        int32_t status = 0;
-        int32_t n = pmd_net_http(url, raw_buf, sizeof(raw_buf), &status);
-        if (n < 0)
-        {
-            s_copy(page_title, sizeof(page_title), "Network Error");
-            switch (n)
-            {
-            case PMD_NET_ERR_NO_NIC:
-                s_copy(text_buf, sizeof(text_buf),
-                       "No network card or interface found.\n"
-                       "The kernel needs eth0 (e1000) and a DHCP lease.\n");
-                status_msg = "No network interface";
-                break;
-            case PMD_NET_ERR_HTTPS:
-                s_copy(text_buf, sizeof(text_buf),
-                       "HTTPS is not supported yet.\nproOS has no TLS stack.\n");
-                status_msg = "HTTPS unsupported";
-                break;
-            case PMD_NET_ERR_REDIRECT:
-                s_copy(text_buf, sizeof(text_buf),
-                       "The site redirected to HTTPS.\n"
-                       "HTTPS is not supported yet because proOS has no TLS stack.\n");
-                status_msg = "Redirect to HTTPS";
-                break;
-            case PMD_NET_ERR_DNS:
-                s_copy(text_buf, sizeof(text_buf),
-                       "DNS lookup failed.\nCheck the DHCP lease and DNS server with 'net list'.\n");
-                status_msg = "DNS failed";
-                break;
-            case PMD_NET_ERR_CONNECT:
-                s_copy(text_buf, sizeof(text_buf),
-                       "Could not connect to the server.\nCheck the address or try a site that allows HTTP.\n");
-                status_msg = "Connection failed";
-                break;
-            case PMD_NET_ERR_BUSY:
-                s_copy(text_buf, sizeof(text_buf),
-                       "The network stack is busy.\nClose another network window and retry.\n");
-                status_msg = "Network busy";
-                break;
-            case PMD_NET_ERR_MEM:
-                s_copy(text_buf, sizeof(text_buf),
-                       "The page is too large or memory is low.\n");
-                status_msg = "Page too large";
-                break;
-            case PMD_NET_ERR_ARGS:
-                s_copy(text_buf, sizeof(text_buf),
-                       "Bad URL.\nTry http://example.com or file:///Volumes/Disk0/README.TXT\n");
-                status_msg = "Bad URL";
-                break;
-            default:
-                s_copy(text_buf, sizeof(text_buf),
-                       "HTTP request failed.\nCheck 'net list' in the shell for interface status.\n");
-                status_msg = "HTTP failed";
-                break;
-            }
-            return;
-        }
-
-        raw_buf[n] = '\0';
-        if (n == 0)
-        {
-            s_copy(page_title, sizeof(page_title), "Empty Page");
-            s_copy(text_buf, sizeof(text_buf), "The server returned an empty response.\n");
-            status_msg = "Empty response";
-            return;
-        }
-
-        int looks_html = 0;
-        for (int32_t i = 0; i < n; ++i)
-        {
-            if (raw_buf[i] == '<')
-            {
-                looks_html = 1;
-                break;
-            }
-        }
-        if (looks_html)
-            render_html_to_text(raw_buf);
-        else
-        {
-            s_copy(page_title, sizeof(page_title), "HTTP Page");
-            s_copy(text_buf, sizeof(text_buf), raw_buf);
-        }
-        status_msg = "Loaded HTTP";
+               "Remote HTTP/HTTPS requires a Ring 3 TCP/TLS stack.\n"
+               "The kernel currently provides raw Ethernet sockets only.\n\n"
+               "Use file:///path for local HTML/text docs, or about:proos.\n");
+        status_msg = "No TCP/HTTP stack";
         return;
     }
 

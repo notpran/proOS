@@ -8,7 +8,7 @@ This document captures the networking work that landed in the v0.8 beta 1-3 mile
 - `e1000_driver_init()` probes the PCI bus for any Intel 8254x controller, enables MMIO + bus mastering, and exposes the NIC as `net0` in the device manager.
 - On a successful probe the driver registers a single logical interface (`eth0`) with the network core, wiring up transmit and poll callbacks.
 - The RX ring returns each consumed descriptor to the NIC with `RDT = consumed index`. Writing the next head index instead stalls RX after the first frame and causes DHCP timeouts.
-- The `netd` service runs DHCP once at boot, so `eth0` has an IPv4 address, gateway, and DNS server before the browser or shell needs them. The HTTP path also runs DHCP on first use if no lease is installed yet.
+- The `netd` service runs DHCP once at boot, so `eth0` has an IPv4 address, gateway, and DNS server before the shell needs them. The HTTP path also runs DHCP on first use if no lease is installed yet.
 - The shell banner still reports v0.8 b2, but the stack survives warm boots because descriptor rings and buffers are reinitialized on every bring-up.
 
 ## Packet Flow Architecture
@@ -46,9 +46,7 @@ Use this API for quick experiments in kernel modules without having to talk dire
 Native PMD apps cannot use the raw socket API directly. Two syscalls expose a safe slice of the kernel stack:
 
 - `SYS_PMD_NET_HTTP` (`pmd_net_http`): HTTP/1.0 GET with up to two HTTP redirects. HTTPS is rejected with `PMD_NET_ERR_HTTPS`; a redirect to HTTPS returns `PMD_NET_ERR_REDIRECT`. It copies the body into a validated user buffer and optionally returns the HTTP status.
-- `SYS_PMD_NET_INFO` (`pmd_net_info`): writes interface/MAC/link/IP/netmask/gateway/DNS/DHCP status text. The browser `about:sys` page and `net list` use the same information.
-
-The browser (`apps/browser.c`) uses `pmd_net_http` for `http://` URLs. Bare hostnames like `example.com` default to `http://`. HTTPS URLs show a clear message because TLS is not implemented.
+- `SYS_PMD_NET_INFO` (`pmd_net_info`): writes interface/MAC/link/IP/netmask/gateway/DNS/DHCP status text. The shell `net list` uses the same information.
 
 ## Shell Tooling (`net` Command)
 
@@ -88,7 +86,7 @@ Because interrupts are not yet wired into the NIC, always run `net poll` (or use
 ## Limitations & Follow-Up Ideas
 
 - e1000 is the only supported NIC, and the stack assumes a single interface slot.
-- IPv4 fragmentation, TCP listeners/server sockets, multiple simultaneous TCP connections, and TLS (`https://`) are not implemented. TCP is a single polled client connection with in-order delivery. The browser supports `http://` only and shows an HTTPS message when a site requires TLS.
+- IPv4 fragmentation, TCP listeners/server sockets, multiple simultaneous TCP connections, and TLS (`https://`) are not implemented. TCP is a single polled client connection with in-order delivery. The HTTP syscall supports `http://` only; HTTPS returns `PMD_NET_ERR_HTTPS`.
 - ARP cache entries expire after 120 s and are refreshed opportunistically; use `net arp` to force resolution manually.
 - `net poll` is required after every burst because interrupts are masked. Hooking ISR 11 to wake the scheduler would eliminate the busy-looping.
 - The raw socket layer still exposes frames only; Ring 3 apps use `SYS_PMD_NET_HTTP` and `SYS_PMD_NET_INFO` instead of raw sockets.

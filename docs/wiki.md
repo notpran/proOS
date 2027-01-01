@@ -291,9 +291,8 @@ Built-in dock (always present, lightweight — no media player):
 
 - **Files** — bundled file-manager app (`FILES.PMD`, or its installed copy).
 - **Browser** — bundled text/HTML browser (`BROWSER.PMD`); local
-  `file:///Volumes/Disk0/...` pages and remote `http://` pages through the
-  kernel TCP/HTTP stack (bare names like `example.com` default to `http://`).
-  HTTPS shows a clear message because proOS has no TLS stack yet.
+  `file:///Volumes/Disk0/...` pages; remote HTTP is **not** implemented in
+  the Ring 3 app (use the kernel `net http` below).
 - **Terminal** — the kernel shell (same dispatcher as the recovery shell).
 - **Wiki** — this documentation, opened in the Editor from `/Temp/WIKI.TXT`.
 - **Editor** — graphical editor for `/Users/` and `/Temp/` text files.
