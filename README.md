@@ -16,7 +16,15 @@ It boots a freestanding kernel, initializes a VBE framebuffer desktop when avail
 - A graphical Editor window launched from the installed Editor dock tile. It
   supports ordinary text editing and files under `/Users/` and `/Temp/`.
 - Static ELF32/i386 native apps in a limited Ring 3 runtime, with a small
-  syscall SDK for TTY, file, and package-manager operations.
+  syscall SDK for TTY, file, package-manager, and network operations.
+- Browser can load local files and remote `http://` pages through the kernel
+  TCP/HTTP stack; bare hostnames default to `http://`. HTTPS shows a clear
+  message because proOS has no TLS stack yet.
+- e1000 network card with automatic DHCP at boot, DNS, ICMP, TCP, and HTTP/1.0
+  commands in the shell (`net list`, `net dhcp`, `net dns`, `net http`).
+- Shell `bench [cpu|ram|disk|net|threads]` micro-benchmark suite.
+- Manifest SHA-256 verification for package bundles, `pkg run <id>` and
+  `pkg verify <bundle>` commands, plus the host `pmdtool` utility.
 
 ## Repository layout
 
@@ -54,8 +62,8 @@ make run-qemu
 
 The build creates `build/proos.img`, `kernel.elf`/`kernel.bin`, `mbr.bin`,
 `stage2.bin`, and `fat16.img`. The FAT image includes the sample
-`HELLO.PMD`, `EDITOR.PMD`, and `TERMINAL.PMD` bundles. Stage 2 reserves 768
-sectors (384 KiB) for the kernel before the FAT image. `build/hello.pmd`,
+`HELLO.PMD`, `EDITOR.PMD`, and `TERMINAL.PMD` bundles. Stage 2 reserves 896
+sectors (448 KiB) for the kernel before the FAT image. `build/hello.pmd`,
 `build/editor.pmd`, and `build/terminal.pmd` are raw ELF app images; the
 uppercase `.PMD` directories in the FAT image are package bundles.
 
@@ -91,6 +99,9 @@ The stock Hello sample can also be run directly from its bundle entry:
 
 ```text
 run /Volumes/Disk0/HELLO.PMD/BIN/HELLO.ELF
+pkg verify /Volumes/Disk0/HELLO.PMD
+pkg run hello
+bench cpu
 ```
 
 If the graphical desktop cannot start, the recovery shell remains available.
@@ -122,8 +133,9 @@ its text/recovery path.
   partitions are not mounted into VFS. Additional FAT mounts must already be
   registered with VFS.
 - RAMFS is fixed-capacity and volatile across reboot.
-- Package management uses local bundles only. It does not fetch remote
-  repositories, verify signatures, resolve dependencies, or uninstall apps.
+- Package management uses local bundles only. `pkg verify` and launch check
+  optional manifest SHA-256 digests. It does not fetch remote repositories,
+  verify cryptographic signatures, resolve dependencies, or uninstall apps.
 - Native apps have restricted TTY, file (`/Users/` and `/Temp/`), and package
   syscalls. They have no IPC, window, or GUI API; see the system-call
   reference. The 32-bit paging setup has no execute-disable protection, so
@@ -144,4 +156,7 @@ its text/recovery path.
 - [System-call reference](docs/system-calls.md)
 - [Building native applications](docs/native-applications.md)
 - [Native package bundles](docs/native-packages.md)
+- [Benchmarks](docs/benchmarks.md)
+- [pmdtool](docs/pmdtool.md)
+- [Security and roadmap](docs/security-and-roadmap.md)
 - [Filesystem update notes](docs/update-notes-hybrid.md)

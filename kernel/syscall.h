@@ -39,7 +39,9 @@ enum syscall_number
     SYS_PMD_FILE_LIST = 30,
     SYS_PMD_FILE_MKDIR = 31,
     SYS_DYNAMIC_BASE = 32,
-    SYS_PMD_FILE_REMOVE = 35
+    SYS_PMD_FILE_REMOVE = 35,
+    SYS_PMD_NET_HTTP = 36,
+    SYS_PMD_NET_INFO = 37
 };
 
 #define SYSCALL_MAX_ARGS 4

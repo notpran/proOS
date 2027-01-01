@@ -306,6 +306,35 @@ static int header_value_int(const uint8_t *buf, size_t header_len, const char *n
     return -1;
 }
 
+static void header_copy_value(const uint8_t *buf, size_t header_len,
+                              const char *name, size_t name_len,
+                              char *out, size_t cap)
+{
+    if (!out || cap == 0)
+        return;
+    out[0] = '\0';
+    for (size_t i = 0; i + name_len < header_len; ++i)
+    {
+        if (i != 0 && buf[i - 1] != '\n')
+            continue;
+        if (!str_case_equal_n((const char *)buf + i, name, name_len))
+            continue;
+        size_t j = i + name_len;
+        while (j < header_len && (buf[j] == ' ' || buf[j] == '\t'))
+            ++j;
+        if (j >= header_len || buf[j] != ':')
+            continue;
+        ++j;
+        while (j < header_len && (buf[j] == ' ' || buf[j] == '\t'))
+            ++j;
+        size_t k = 0;
+        while (j < header_len && buf[j] != '\r' && buf[j] != '\n' && k + 1u < cap)
+            out[k++] = (char)buf[j++];
+        out[k] = '\0';
+        return;
+    }
+}
+
 static int header_has_token(const uint8_t *buf, size_t header_len, const char *name,
                             size_t name_len, const char *token)
 {
@@ -414,8 +443,11 @@ static size_t dechunk_in_place(uint8_t *buf, size_t len)
 }
 
 int http_get(struct net_device *dev, const char *url, uint8_t *body, size_t cap,
-             size_t *body_len_out, int *status_out, int use_cache, int *from_cache_out)
+             size_t *body_len_out, int *status_out, int use_cache, int *from_cache_out,
+             char *location, size_t location_cap)
 {
+    if (location && location_cap)
+        location[0] = '\0';
     if (from_cache_out)
         *from_cache_out = 0;
     if (body_len_out)
@@ -562,6 +594,8 @@ int http_get(struct net_device *dev, const char *url, uint8_t *body, size_t cap,
     int is_chunked = header_has_token(body, header_len, "Transfer-Encoding", 17, "chunked");
     int content_length = header_value_int(body, header_len, "Content-Length", 14);
     uint32_t cache_ttl = cache_ttl_from_headers(body, header_len);
+    if (location && location_cap)
+        header_copy_value(body, header_len, "Location", 8, location, location_cap);
 
     size_t body_len = total_len > body_off ? total_len - body_off : 0;
     if (body_len > 0 && body_off > 0)

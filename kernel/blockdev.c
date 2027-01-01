@@ -144,7 +144,9 @@ static int op_guard(const struct block_device *dev, uint64_t lba, uint32_t count
         return -1;
     if (count == 0)
         return 0;
-    if (dev->block_count != 0 && lba + count > dev->block_count)
+    /* Guard with subtraction to avoid uint64 overflow on lba + count. */
+    if (dev->block_count != 0 &&
+        (lba > dev->block_count || (uint64_t)count > dev->block_count - lba))
         return -1;
     return 0;
 }

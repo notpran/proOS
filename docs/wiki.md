@@ -291,8 +291,9 @@ Built-in dock (always present, lightweight — no media player):
 
 - **Files** — bundled file-manager app (`FILES.PMD`, or its installed copy).
 - **Browser** — bundled text/HTML browser (`BROWSER.PMD`); local
-  `file:///Volumes/Disk0/...` pages; remote HTTP is **not** implemented in
-  the Ring 3 app (use the kernel `net http` below).
+  `file:///Volumes/Disk0/...` pages and remote `http://` pages through the
+  kernel TCP/HTTP stack (bare names like `example.com` default to `http://`).
+  HTTPS shows a clear message because proOS has no TLS stack yet.
 - **Terminal** — the kernel shell (same dispatcher as the recovery shell).
 - **Wiki** — this documentation, opened in the Editor from `/Temp/WIKI.TXT`.
 - **Editor** — graphical editor for `/Users/` and `/Temp/` text files.
@@ -306,7 +307,8 @@ Your data:
 | `/Temp/` | scratch (wiki page, app scratch files) |
 
 Networking (kernel stack, QEMU user-net: DHCP `10.0.2.15/24`, gateway/DNS
-`10.0.2.2`/`10.0.2.3`, host at `10.0.2.2`):
+`10.0.2.2`/`10.0.2.3`, host at `10.0.2.2`). `netd` installs a DHCP lease at
+boot, and `net list` shows link/IP/gateway/DNS/DHCP state:
 
 ```text
 net dhcp                        lease IP/netmask/gateway/DNS

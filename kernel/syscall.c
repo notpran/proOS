@@ -10,6 +10,9 @@
 #include "memory.h"
 #include "vfs.h"
 #include "pmd_package.h"
+#include "net.h"
+#include "http.h"
+#include "string.h"
 #include "../gui/terminal.h"
 
 #include "config.h"
@@ -354,6 +357,205 @@ static int32_t sys_pmd_file_remove_handler(struct syscall_envelope *msg)
     if (msg->argc < 1 || pmd_copy_path(path, msg->args[0]) < 0)
         return -1;
     return vfs_remove(path) < 0 ? -1 : 0;
+}
+
+/* Network syscalls for Ring 3 PMD apps (browser). The kernel already owns
+ * the e1000 driver, DHCP, DNS, TCP and HTTP; these calls expose a small,
+ * safe slice of that stack to user mode. */
+#define PMD_NET_URL_MAX 128u
+
+static spinlock_t g_pmd_net_lock;
+static volatile int g_pmd_net_busy;
+
+static int32_t pmd_net_map_http_error(int rc)
+{
+    if (rc == -10) return -1;   /* bad URL */
+    if (rc == -11) return -4;   /* DNS */
+    if (rc == -12) return -5;   /* TCP connect */
+    if (rc == -13) return -6;   /* send / read / malformed HTTP */
+    if (rc == -14) return -7;   /* response too big */
+    return -6;
+}
+
+static int pmd_net_build_redirect(const char *base, const char *location,
+                                  char *out, size_t cap)
+{
+    if (!base || !location || !out || cap < 2)
+        return -1;
+
+    if (strncmp(location, "http://", 7) == 0 ||
+        strncmp(location, "https://", 8) == 0)
+    {
+        size_t i = 0;
+        while (location[i] && i + 1u < cap)
+        {
+            out[i] = location[i];
+            ++i;
+        }
+        out[i] = '\0';
+        return location[i] == '\0' ? 0 : -1;
+    }
+
+    if (location[0] == '/')
+    {
+        /* Keep scheme and host from the original URL. */
+        size_t prefix = 0;
+        while (base[prefix] && base[prefix] != '/')
+            ++prefix;
+        if (strncmp(base, "http://", 7) == 0)
+        {
+            prefix = 7;
+            while (base[prefix] && base[prefix] != '/') 
+                ++prefix;
+        }
+        else if (strncmp(base, "https://", 8) == 0)
+        {
+            prefix = 8;
+            while (base[prefix] && base[prefix] != '/')
+                ++prefix;
+        }
+        size_t i = 0;
+        while (i < prefix && i + 1u < cap)
+        {
+            out[i] = base[i];
+            ++i;
+        }
+        size_t j = 0;
+        while (location[j] && i + 1u < cap)
+            out[i++] = location[j++];
+        out[i] = '\0';
+        return location[j] == '\0' ? 0 : -1;
+    }
+
+    return -1;
+}
+
+static int32_t sys_pmd_net_http_handler(struct syscall_envelope *msg)
+{
+    struct process *proc = process_current();
+    if (!proc || !proc->native_user_mode || msg->argc < 3)
+        return -1;
+
+    char url[PMD_NET_URL_MAX];
+    if (copy_user_string(url, sizeof(url), (const char *)(uintptr_t)msg->args[0]) < 0)
+        return -1;
+
+    char *user_buffer = (char *)(uintptr_t)msg->args[1];
+    size_t capacity = (size_t)msg->args[2];
+    if (capacity < 2u || capacity > 64u * 1024u ||
+        !syscall_validate_user_buffer_write(user_buffer, capacity))
+        return -1;
+
+    int32_t *user_status = NULL;
+    if (msg->argc >= 4 && msg->args[3] != 0)
+    {
+        user_status = (int32_t *)(uintptr_t)msg->args[3];
+        if (!syscall_validate_user_buffer_write(user_status, sizeof(*user_status)))
+            return -1;
+    }
+
+    if (strncmp(url, "https://", 8) == 0)
+        return -3;
+    if (strncmp(url, "http://", 7) != 0)
+        return -1;
+
+    struct net_device *dev = net_get_device(0);
+    if (!dev)
+        return -2;
+
+    uint32_t flags = 0;
+    spinlock_lock_irqsave(&g_pmd_net_lock, &flags);
+    if (g_pmd_net_busy)
+    {
+        spinlock_unlock_irqrestore(&g_pmd_net_lock, flags);
+        return -8;
+    }
+    g_pmd_net_busy = 1;
+    spinlock_unlock_irqrestore(&g_pmd_net_lock, flags);
+
+    char *scratch = (char *)kalloc(capacity + 1u);
+    if (!scratch)
+    {
+        g_pmd_net_busy = 0;
+        return -7;
+    }
+
+    int32_t result = -6;
+    int status = 0;
+    size_t body_len = 0;
+    char current_url[PMD_NET_URL_MAX];
+    size_t copy_len = strlen(url);
+    if (copy_len >= sizeof(current_url))
+        copy_len = sizeof(current_url) - 1u;
+    memcpy(current_url, url, copy_len);
+    current_url[copy_len] = '\0';
+
+    for (int hop = 0; hop < 3; ++hop)
+    {
+        char location[PMD_NET_URL_MAX];
+        location[0] = '\0';
+        int from_cache = 0;
+        int rc = http_get(dev, current_url, (uint8_t *)scratch, capacity,
+                          &body_len, &status, 1, &from_cache,
+                          location, sizeof(location));
+        if (rc < 0)
+        {
+            result = pmd_net_map_http_error(rc);
+            break;
+        }
+
+        if ((status == 301 || status == 302 || status == 303 ||
+             status == 307 || status == 308) && location[0])
+        {
+            if (strncmp(location, "https://", 8) == 0)
+            {
+                result = -9;
+                break;
+            }
+            char next_url[PMD_NET_URL_MAX];
+            if (pmd_net_build_redirect(current_url, location,
+                                       next_url, sizeof(next_url)) < 0)
+            {
+                result = -6;
+                break;
+            }
+            memcpy(current_url, next_url, strlen(next_url) + 1u);
+            continue;
+        }
+
+        copy_to_user(user_buffer, scratch, body_len + 1u);
+        if (user_status)
+            copy_to_user((char *)user_status, (const char *)&status, sizeof(status));
+        result = (int32_t)body_len;
+        break;
+    }
+
+    kfree(scratch);
+    g_pmd_net_busy = 0;
+    return result;
+}
+
+static int32_t sys_pmd_net_info_handler(struct syscall_envelope *msg)
+{
+    struct process *proc = process_current();
+    if (!proc || !proc->native_user_mode || msg->argc < 2)
+        return -1;
+
+    char *user_buffer = (char *)(uintptr_t)msg->args[0];
+    size_t capacity = (size_t)msg->args[1];
+    if (capacity < 16u || capacity > 4096u ||
+        !syscall_validate_user_buffer_write(user_buffer, capacity))
+        return -1;
+
+    char *scratch = (char *)kalloc(capacity);
+    if (!scratch)
+        return -7;
+    size_t length = net_format_status(scratch, capacity);
+    if (length + 1u > capacity)
+        length = capacity - 1u;
+    copy_to_user(user_buffer, scratch, length + 1u);
+    kfree(scratch);
+    return (int32_t)length;
 }
 
 static void pmd_terminal_sink(char value)
@@ -796,7 +998,9 @@ static int32_t syscall_invoke(struct syscall_envelope *msg)
          * appeared empty everywhere. */
         msg->number != SYS_PMD_FILE_LIST &&
         msg->number != SYS_PMD_FILE_MKDIR &&
-        msg->number != SYS_PMD_FILE_REMOVE)
+        msg->number != SYS_PMD_FILE_REMOVE &&
+        msg->number != SYS_PMD_NET_HTTP &&
+        msg->number != SYS_PMD_NET_INFO)
         return -1;
 
     if (msg->number >= SYSCALL_TABLE_SIZE)
@@ -883,6 +1087,8 @@ void syscall_init(void)
     syscall_register_handler(SYS_PMD_FILE_LIST, sys_pmd_file_list_handler, "pmd_file_list");
     syscall_register_handler(SYS_PMD_FILE_MKDIR, sys_pmd_file_mkdir_handler, "pmd_file_mkdir");
     syscall_register_handler(SYS_PMD_FILE_REMOVE, sys_pmd_file_remove_handler, "pmd_file_remove");
+    syscall_register_handler(SYS_PMD_NET_HTTP, sys_pmd_net_http_handler, "pmd_net_http");
+    syscall_register_handler(SYS_PMD_NET_INFO, sys_pmd_net_info_handler, "pmd_net_info");
 }
 
 void syscall_handler(struct regs *frame)

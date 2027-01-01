@@ -110,6 +110,7 @@ struct e1000_device
     uint32_t tx_tail;
     uint32_t tx_head;
     uint8_t mac[6];
+    struct e1000_stats stats;
 };
 
 static struct e1000_device g_e1000;
@@ -139,6 +140,7 @@ static int e1000_net_transmit(struct net_device *netdev, const uint8_t *data, si
 
     if (length > E1000_TX_BUF_SIZE)
     {
+        ++dev->stats.tx_errors;
         klog_warn("e1000: tx frame too large");
         return -1;
     }
@@ -147,6 +149,7 @@ static int e1000_net_transmit(struct net_device *netdev, const uint8_t *data, si
     struct e1000_tx_desc *desc = &dev->tx_descs[tail];
     if ((desc->status & E1000_TXD_STAT_DD) == 0)
     {
+        ++dev->stats.tx_errors;
         klog_warn("e1000: tx ring full");
         return -1;
     }
@@ -162,6 +165,8 @@ static int e1000_net_transmit(struct net_device *netdev, const uint8_t *data, si
     dev->tx_tail = tail;
 
     e1000_reg_write(dev, E1000_REG_TDT, tail);
+    ++dev->stats.tx_packets;
+    dev->stats.tx_bytes += (uint64_t)length;
     return 0;
 }
 
@@ -197,21 +202,34 @@ static uint32_t e1000_poll_rx(struct e1000_device *dev, struct net_device *netde
 
         if ((status & E1000_RXD_STAT_EOP) == 0 || errors != 0)
         {
+            ++dev->stats.rx_errors;
             klog_warn("e1000: dropping rx frame");
         }
         else if (length > 0 && length <= E1000_RX_BUF_SIZE)
         {
             if (net_receive_frame(netdev, buffer, length) < 0)
                 klog_warn("e1000: frame rejected by stack");
+            else
+            {
+                ++dev->stats.rx_packets;
+                dev->stats.rx_bytes += (uint64_t)length;
+            }
+        }
+        else
+        {
+            ++dev->stats.rx_errors;
         }
 
         desc->status = 0;
         desc->errors = 0;
         desc->checksum = 0;
 
+        /* Give the consumed descriptor back to the NIC. RDT is the last
+         * descriptor available to hardware, so it must name the slot we
+         * just cleared (the consumed index), not the next head index.
+         * Writing next head here stalls RX after one frame (DHCP timeout). */
         dev->rx_tail = dev->rx_head;
         e1000_reg_write(dev, E1000_REG_RDT, dev->rx_tail);
-
         dev->rx_head = (dev->rx_head + 1u) % E1000_NUM_RX_DESC;
         ++processed;
     }
@@ -514,4 +532,23 @@ int e1000_driver_init(void)
 int e1000_present(void)
 {
     return g_e1000.present && g_e1000.initialized;
+}
+
+int e1000_link_up(void)
+{
+    if (!g_e1000.present || !g_e1000.initialized || !g_e1000.mmio_base)
+        return 0;
+    return (e1000_reg_read(&g_e1000, E1000_REG_STATUS) & E1000_STATUS_LU) != 0;
+}
+
+void e1000_get_stats(struct e1000_stats *out)
+{
+    if (!out)
+        return;
+    if (!g_e1000.present || !g_e1000.initialized)
+    {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    *out = g_e1000.stats;
 }
