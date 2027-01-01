@@ -80,9 +80,9 @@ FAT16_IMG_TOOL := $(BUILD_DIR)/fat16_image$(EXEEXT)
 FAT16_IMG := $(BUILD_DIR)/fat16.img
 FAT16_SECTORS := 128
 STAGE2_SECTORS := 4
-# Reserve enough space for the kernel binary (currently ~245 KiB).
-# Keep headroom so stage2 never truncates the loaded kernel.
-KERNEL_SECTORS := 640
+# Reserve enough space for the kernel binary (now ~320 KiB with the
+# benchmark suite). Keep headroom so stage2 never truncates the kernel.
+KERNEL_SECTORS := 768
 KERNEL_OFFSET := 5
 FAT16_OFFSET := $(shell expr $(KERNEL_OFFSET) + $(KERNEL_SECTORS))
 
@@ -125,6 +125,7 @@ KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/pmd.o \
 		   $(BUILD_DIR)/pmd_package.o \
 		   $(BUILD_DIR)/shell.o \
+		   $(BUILD_DIR)/bench.o \
 		   $(BUILD_DIR)/ramfs.o \
 		   $(BUILD_DIR)/devmgr.o \
 		   $(BUILD_DIR)/spinlock.o \
