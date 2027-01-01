@@ -75,6 +75,8 @@ make run-qemu
    - `ls`
    - `cat <file>`
    - `proc_list`
+  - `bench [cpu|ram|disk|net|threads]` runs OS micro-benchmarks and checks
+  - `pkg list|run|verify|install|update` manages PMD package bundles
 6. Scheduler boots the existing init/service threads and demonstrates IPC (`ECHO: Hello` banner at boot); these legacy service threads still run in Ring 0.
 7. The boot FAT image is copied to 0x00200000 and mounted at `/Volumes/Disk0`; FAT16 and FAT32 are supported through the in-memory FAT layer.
 8. When `gfx` is entered, the framebuffer compositor draws a demo desktop with windowed output; keyboard input remains routed to the shell.
@@ -85,7 +87,7 @@ make run-qemu
 - The volume manager inventories partition block devices, but arbitrary physical partitions are not mounted into VFS. `/Volumes/Disk0` is the boot FAT image; optional additional FAT mounts are in-memory clones.
 - RAMFS is a fixed-capacity in-memory filesystem and is volatile across reboot.
 - `run <file.pmd|file.elf>` supports static ELF32/i386 images in the limited Ring 3 mapping. Native apps currently have only write, yield, sleep, and exit syscalls; there is no package-ID launcher or filesystem/GUI syscall API.
-- The PMD package manager installs local directory bundles on `/Volumes/Disk0` by default and can target another already-mounted VFS volume; it does not fetch remote repositories, verify signatures, resolve dependencies, or uninstall packages.
+- The PMD package manager installs local directory bundles on `/Volumes/Disk0` by default and can target another already-mounted VFS volume; `pkg run <id>` launches an installed package and `pkg verify` checks the manifest, ELF entry and optional SHA-256. It does not fetch remote repositories, verify cryptographic signatures, resolve dependencies, or uninstall packages.
 - Framebuffer path assumes a 32-bpp VESA mode; systems without that support fall back to VGA text automatically.
 - Mouse input currently supports PS/2 relative packets, including wheel and five-button packets when the device reports them. Sensitivity can be overridden for the PS/2 source; USB HID mice, absolute tablets, and multitouch trackpads are not implemented.
 - The 32-bit paging setup does not enforce non-executable data pages, so the early native runtime is not a hardened security boundary.

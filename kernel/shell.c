@@ -1162,7 +1162,8 @@ static void command_help(void)
     vga_write_line("  mod    - module control (list/load/unload .kmd)");
     vga_write_line("  pmdcheck <file.pmd> - validate a static ELF32 application image");
     vga_write_line("  run <file.pmd|file.elf> - run a static ELF32 application in Ring 3");
-    vga_write_line("  pkg list [volume] | pkg install <bundle> [volume] | pkg update <bundle-or-repo> [volume]");
+    vga_write_line("  pkg list [volume] | pkg run <id> [volume] | pkg verify <bundle>");
+    vga_write_line("  pkg install <bundle> [volume] | pkg update <bundle-or-repo> [volume]");
     vga_write_line("  mouse sensitivity <1-8>|ps2 [1-8|default] - tune mouse movement");
     vga_write_line("  net    - networking utilities");
     vga_write_line("  gfx    - draw compositor demo");
@@ -1346,10 +1347,56 @@ static void command_pkg(const char *arguments)
         pmd_package_list(volume_mount);
         return;
     }
-    if (!shell_str_equals(operation, "install") &&
-        !shell_str_equals(operation, "update"))
+    if (shell_str_equals(operation, "run") || shell_str_equals(operation, "launch"))
     {
-        vga_write_line("Usage: pkg list [/Volumes/DiskN] | pkg install <bundle> [/Volumes/DiskN] | pkg update <bundle-or-repository> [/Volumes/DiskN]");
+        char id[16];
+        size_t id_length = 0;
+        while (cursor[id_length] && cursor[id_length] != ' ' &&
+               id_length + 1u < sizeof(id))
+        {
+            id[id_length] = cursor[id_length];
+            ++id_length;
+        }
+        id[id_length] = '\0';
+        if (id_length == 0)
+        {
+            vga_write_line("Usage: pkg run <id> [/Volumes/DiskN]");
+            return;
+        }
+        cursor = skip_spaces(cursor + id_length);
+        const char *volume_mount = NULL;
+        if (*cursor)
+        {
+            size_t volume_length = 0;
+            while (cursor[volume_length] && cursor[volume_length] != ' ' &&
+                   volume_length + 1u < sizeof(volume))
+            {
+                volume[volume_length] = cursor[volume_length];
+                ++volume_length;
+            }
+            volume[volume_length] = '\0';
+            if (volume_length == 0 || *skip_spaces(cursor + volume_length))
+            {
+                vga_write_line("pkg: expected one optional volume mount path.");
+                return;
+            }
+            volume_mount = resolve_absolute_path(volume, absolute_volume,
+                                                 sizeof(absolute_volume));
+            if (!volume_mount)
+            {
+                vga_write_line("pkg: invalid volume mount path.");
+                return;
+            }
+        }
+        pmd_package_launch_id(id, volume_mount);
+        return;
+    }
+    if (!shell_str_equals(operation, "install") &&
+        !shell_str_equals(operation, "update") &&
+        !shell_str_equals(operation, "verify"))
+    {
+        vga_write_line("Usage: pkg list [volume] | pkg run <id> [volume] | pkg verify <bundle>");
+        vga_write_line("       pkg install <bundle> [volume] | pkg update <bundle-or-repo> [volume]");
         return;
     }
 
@@ -1400,6 +1447,8 @@ static void command_pkg(const char *arguments)
     }
     if (shell_str_equals(operation, "install"))
         pmd_package_install(resolved, volume_mount);
+    else if (shell_str_equals(operation, "verify"))
+        pmd_package_verify(resolved);
     else
         pmd_package_update(resolved, volume_mount);
 }

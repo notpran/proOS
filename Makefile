@@ -126,6 +126,7 @@ KERNEL_OBJS := $(BUILD_DIR)/crt0.o \
 		   $(BUILD_DIR)/pmd_package.o \
 		   $(BUILD_DIR)/shell.o \
 		   $(BUILD_DIR)/bench.o \
+		   $(BUILD_DIR)/sha256.o \
 		   $(BUILD_DIR)/ramfs.o \
 		   $(BUILD_DIR)/devmgr.o \
 		   $(BUILD_DIR)/spinlock.o \
@@ -188,7 +189,7 @@ $(EMBEDDED_FONT_OBJ): $(EMBEDDED_FONT) | $(BUILD_DIR)
 	$(OBJCOPY) -I binary -O elf32-i386 -B i386 --rename-section .data=.rodata,alloc,load,readonly,data,contents $< $@
 endif
 
-.PHONY: all clean run-qemu iso FORCE
+.PHONY: all clean run-qemu iso pmdtool FORCE
  
 all: $(DISK_IMG)
 
@@ -286,6 +287,13 @@ run-qemu-test: $(DISK_IMG)
 
 run-debug: $(DISK_IMG)
 	$(QEMU_RUN_ENV) $(QEMU) $(QEMU_VIDEO_FLAGS) -drive format=raw,file=$(DISK_IMG) -no-reboot -no-shutdown -d int,cpu_reset,guest_errors -D qemu.log
+
+PMD_TOOL := $(BUILD_DIR)/pmdtool$(EXEEXT)
+
+$(PMD_TOOL): tools/pmdtool.c kernel/sha256.c kernel/sha256.h | $(BUILD_DIR)
+	$(HOST_CC) -O2 -Wall -Wextra -idirafter kernel -o $@ tools/pmdtool.c kernel/sha256.c
+
+pmdtool: $(PMD_TOOL)
 
 clean:
 	rm -rf $(BUILD_DIR)
