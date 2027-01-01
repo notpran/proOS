@@ -17,6 +17,11 @@ way*.ppm
 stress*.ppm
 *.ppm
 tools/*
+!tools/gdb_kernel.gdb
+!tools/gdb_run.sh
+!tools/qemu_test.py
+!tools/generate_8x8_bdf.py
+!tools/generate_gui_font.py
 
 
 # Local testing scripts (kept out of commits; run manually)
@@ -28,3 +33,9 @@ tmp_*.py
 *.swo
 *~
 .DS_Store
+
+# Local debug/temp artifacts
+objdump*.txt
+qemu.log
+tmp_*.img
+tmp_*.py

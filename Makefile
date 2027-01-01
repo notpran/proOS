@@ -32,9 +32,9 @@ QEMU_VIDEO_FLAGS :=
 # DNS 10.0.2.3, host reachable at 10.0.2.2. Gives the e1000 kernel stack
 # a live network to run TCP/HTTP against.
 QEMU_NET_FLAGS := -device e1000,netdev=net0 -netdev user,id=net0
-# proOS targets a 16 MiB machine: kernel/memory.c sizes the heap to fit
-# inside 16 MiB, so pin QEMU to -m 16 instead of its larger default.
-QEMU_MEM_FLAGS := -m 16
+# proOS now targets a 256 MiB machine: kernel/memory.c sizes the heap to
+# fit inside 256 MiB. Raise this if the heap size in memory.c changes.
+QEMU_MEM_FLAGS := -m 256
 ifeq ($(OS),Linux)
     QEMU_RUN_ENV := GDK_BACKEND=x11
     # Virtio-GPU gives a true 1920x1080 scanout that fills the window.
@@ -99,7 +99,8 @@ KERNEL_SECTORS := 896
 KERNEL_OFFSET := 7
 FAT16_OFFSET := $(shell expr $(KERNEL_OFFSET) + $(KERNEL_SECTORS))
 
-IMG_SECTORS := 2880
+# Trim trailing empty sectors: the image ends right after the FAT16 volume.
+IMG_SECTORS := $(shell expr $(FAT16_OFFSET) + $(FAT16_SECTORS))
 EMBEDDED_FONT := assets/font.bdf
 EMBEDDED_FONT_OBJ := $(BUILD_DIR)/embedded_font.o
 EMBEDDED_FONT_SYMBOL_BASE := $(subst /,_,$(subst .,_,$(EMBEDDED_FONT)))
@@ -209,7 +210,7 @@ $(EMBEDDED_FONT_OBJ): $(EMBEDDED_FONT) | $(BUILD_DIR)
 	$(OBJCOPY) -I binary -O elf32-i386 -B i386 --rename-section .data=.rodata,alloc,load,readonly,data,contents $< $@
 endif
 
-.PHONY: all clean run-qemu run-qemu-virtio run-qemu-virtio-serial run-debug run-debug-virtio run-gdb gdb qemu-test iso app FORCE
+.PHONY: all clean run-qemu run-qemu-virtio run-qemu-virtio-serial run-debug run-debug-virtio run-gdb gdb gdb-run qemu-test test iso app FORCE
  
 all: $(DISK_IMG)
 
@@ -365,8 +366,19 @@ run-gdb: $(DISK_IMG)
 gdb: $(KERNEL_ELF)
 	gdb -x tools/gdb_kernel.gdb
 
+gdb-run:
+	bash tools/gdb_run.sh
+
 qemu-test: $(DISK_IMG)
 	python3 tools/qemu_test.py $(DISK_IMG)
+
+# Host-side unit tests with AddressSanitizer and UndefinedBehaviorSanitizer.
+TEST_CFLAGS := -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -Ikernel
+test: $(BUILD_DIR)/test_memory
+	./$(BUILD_DIR)/test_memory
+
+$(BUILD_DIR)/test_memory: tests/test_memory.c tests/test_framework.h kernel/memory.c kernel/memory.h | $(BUILD_DIR)
+	$(HOST_CC) $(TEST_CFLAGS) -DHEAP_SIZE_BYTES='(4u * 1024u * 1024u)' tests/test_memory.c kernel/memory.c -o $@
 
 clean:
 	rm -rf $(BUILD_DIR)

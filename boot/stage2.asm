@@ -28,10 +28,10 @@ ORG 0x7E00
 
 %define FAT16_TEMP_SEG      0x9000
 %define FAT16_TEMP_ADDR     0x00090000
-; Must sit above the kernel's __bss_end (crt0 zeroes BSS on entry; it was
-; ~0x2392BF and previously swallowed the image at 0x200000) and below the
-; early stack (PM_STACK_TOP) and the kernel heap at 0x300000.
-%define FAT16_DEST_ADDR     0x00280000
+; Must sit above the kernel's __bss_end (crt0 zeroes BSS on entry, and
+; files/browser static buffers push it past 0x280000), above the early
+; stack (PM_STACK_TOP 0x2C0000), and below the kernel heap at 0x400000.
+%define FAT16_DEST_ADDR     0x00300000
 %define FAT16_SIZE_BYTES    (FAT16_SECTORS * 512)
 %define FAT16_START_SECTOR  (KERNEL_START_SECTOR + KERNEL_SECTORS)
 

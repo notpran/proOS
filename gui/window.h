@@ -5,6 +5,7 @@
 #include "proc.h"
 
 #define GUI_MAX_WINDOWS 16
+#define GUI_WINDOW_TITLE_HEIGHT 30
 
 typedef enum
 {
@@ -47,6 +48,14 @@ typedef struct gui_window
     uint8_t visible;
     uint8_t focused;
     uint8_t minimized;
+    /* Maximized windows fill the work area (below the menu bar, above the
+     * dock strip) and cannot be dragged or resized until restored. The
+     * prev_* rect is where the window was before maximizing. */
+    uint8_t maximized;
+    int prev_x;
+    int prev_y;
+    uint32_t prev_width;
+    uint32_t prev_height;
     uint8_t opacity;
     const char *title;
     gfx_surface_t *surface;
@@ -63,11 +72,29 @@ void gui_window_resize(gui_window_t *window, uint32_t width, uint32_t height);
 void gui_window_set_title(gui_window_t *window, const char *title);
 void gui_window_set_opacity(gui_window_t *window, uint8_t opacity);
 void gui_window_focus(gui_window_t *window);
+/* Window snap targets for gui_window_snap(). */
+#define GUI_WINDOW_SNAP_NONE 0
+#define GUI_WINDOW_SNAP_LEFT 1
+#define GUI_WINDOW_SNAP_RIGHT 2
+#define GUI_WINDOW_SNAP_MAXIMIZE 3
+
+/* Window management: maximize/restore, snapping, z-order, arranging. */
+void gui_window_toggle_maximize(gui_window_t *window);
+void gui_window_snap(gui_window_t *window, int snap);
+void gui_window_raise(gui_window_t *window);
+void gui_window_lower(gui_window_t *window);
+void gui_window_arrange_cascade(void);
+void gui_window_arrange_tile_side_by_side(void);
+void gui_window_arrange_tile_top_bottom(void);
+gui_window_t *gui_window_focused(void);
 void gui_window_minimize(gui_window_t *window);
 void gui_window_restore(gui_window_t *window);
 void gui_window_dispatch(gui_window_t *window, const gui_event_t *event);
 void gui_window_destroy_owner(pid_t owner_pid);
 size_t gui_window_snapshot(gui_window_t **out, size_t max_windows);
 size_t gui_window_count(void);
+/* Cycle focus to the next visible window (Alt-Tab style). Returns 1 if a
+ * window was focused. */
+int gui_window_focus_next(void);
 
 #endif

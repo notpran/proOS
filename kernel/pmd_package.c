@@ -1,6 +1,7 @@
 #include "pmd_package.h"
 
 #include "memory.h"
+#include "klog.h"
 #include "pmd.h"
 #include "proc.h"
 #include "vfs.h"
@@ -966,6 +967,16 @@ int pmd_package_enumerate(const char *volume_mount,
     return 0;
 }
 
+static int package_starts_with(const char *text, const char *prefix)
+{
+    while (*prefix)
+    {
+        if (*text++ != *prefix++)
+            return 0;
+    }
+    return 1;
+}
+
 int pmd_package_launch(const char *entry_path)
 {
     uint8_t *image;
@@ -977,15 +988,56 @@ int pmd_package_launch(const char *entry_path)
         return -1;
     image = (uint8_t *)kalloc(PMD_PACKAGE_IMAGE_CAP);
     if (!image)
-        return -1;
-    length = vfs_read_path(entry_path, (char *)image, PMD_PACKAGE_IMAGE_CAP);
-    if (length <= 0 || (size_t)length >= PMD_PACKAGE_IMAGE_CAP ||
-        pmd_validate_elf32(image, (size_t)length, &info) < 0)
     {
+        klog_error("pmd: launch: out of memory for image");
+        return -1;
+    }
+    length = vfs_read_path(entry_path, (char *)image, PMD_PACKAGE_IMAGE_CAP);
+    if (length <= 0 || (size_t)length >= PMD_PACKAGE_IMAGE_CAP)
+    {
+        klog_error("pmd: launch: could not read app image");
         kfree(image);
         return -1;
     }
-    pid = process_create_pmd(image, (size_t)length);
+    if (pmd_validate_elf32(image, (size_t)length, &info) < 0)
+    {
+        klog_error("pmd: launch: invalid ELF image");
+        kfree(image);
+        return -1;
+    }
+    /* Window title from the bundle folder in the path, e.g.
+     * /Volumes/Disk0/BROWSER.PMD/BIN/BROWSER.ELF -> "BROWSER.PMD",
+     * or .../Apps/browser/VERSIONS/V1/BIN/BROWSER.ELF -> file stem. */
+    {
+        char title[40];
+        const char *begin = entry_path;
+        const char *cursor = entry_path;
+        const char *segment = entry_path;
+        title[0] = '\0';
+        while (*cursor)
+        {
+            if (*cursor == '/')
+            {
+                const char *next = cursor + 1;
+                if (package_starts_with(next, "BIN/") && cursor > entry_path)
+                {
+                    size_t n = 0;
+                    while (segment + n < cursor && n + 1u < sizeof(title))
+                    {
+                        title[n] = segment[n];
+                        ++n;
+                    }
+                    title[n] = '\0';
+                    break;
+                }
+                segment = next;
+            }
+            ++cursor;
+        }
+        (void)begin;
+        pid = process_create_pmd_named(image, (size_t)length,
+                                       title[0] ? title : "PMD app");
+    }
     kfree(image);
     return pid < 0 ? -1 : 0;
 }

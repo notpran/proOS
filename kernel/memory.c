@@ -2,17 +2,23 @@
 
 #include <stdint.h>
 
-/* The machine has 16 MiB of RAM (QEMU runs with -m 16). Addresses
- * 0x00000000-0x00300000 are the BIOS/low area, kernel image (loaded at
- * 0x100000), early stacks and the FAT16 image copy at 0x280000, so the
- * heap gets what is left: 0x300000-0x1000000 = 13 MiB. The old size was
+/* The machine has 256 MiB of RAM (QEMU runs with -m 256). Addresses
+ * 0x00000000-0x00400000 are the BIOS/low area, kernel image (loaded at
+ * 0x100000), early stacks, and the FAT16 image copy at 0x300000, so the
+ * heap starts at 0x400000 and runs to 0xF000000 (236 MiB). The old size was
  * 16 MiB, which ran the heap to 0x1300000 -- 3 MiB past the end of
  * physical RAM, where a big allocation would silently corrupt nothing
  * real (the bump allocator would hand out addresses that do not exist).
  * To use more RAM later, detect it from the BIOS memory map in stage 2
  * and pass the size in boot_info instead of hard-coding this. */
-#define HEAP_START_ADDR ((uint8_t *)0x00300000)
-#define HEAP_SIZE_BYTES (0x00D00000)
+/* 0x400000-0xF000000 = 236 MiB; the top 16 MiB of RAM stays unused.
+ * Host tests override these two values to run the allocator under ASan/UBSan. */
+#ifndef HEAP_START_ADDR
+#define HEAP_START_ADDR ((uint8_t *)0x00400000)
+#endif
+#ifndef HEAP_SIZE_BYTES
+#define HEAP_SIZE_BYTES (0x0F000000u - 0x00400000u)
+#endif
 #define HEAP_ALIGN      16u
 #define HEAP_MIN_SPLIT  (sizeof(struct free_block) + HEAP_ALIGN)
 
@@ -31,14 +37,22 @@ static size_t live_used_bytes;
 
 static inline uint32_t mem_irq_save(void)
 {
+#ifdef __i386__
     uint32_t flags;
     __asm__ __volatile__("pushfl; popl %0; cli" : "=r"(flags) :: "memory");
     return flags;
+#else
+    return 0;
+#endif
 }
 
 static inline void mem_irq_restore(uint32_t flags)
 {
+#ifdef __i386__
     __asm__ __volatile__("pushl %0; popfl" :: "r"(flags) : "memory", "cc");
+#else
+    (void)flags;
+#endif
 }
 
 static size_t align_up(size_t value, size_t alignment)
@@ -161,6 +175,15 @@ void kfree(void *ptr)
         return;
 
     flags = mem_irq_save();
+    /* Ignore a double free: the block is already on the free list. */
+    for (struct free_block *scan = free_list; scan; scan = scan->next)
+    {
+        if (scan == block)
+        {
+            mem_irq_restore(flags);
+            return;
+        }
+    }
     if (live_used_bytes >= block->size)
         live_used_bytes -= block->size;
     else

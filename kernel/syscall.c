@@ -348,6 +348,14 @@ static int32_t sys_pmd_file_mkdir_handler(struct syscall_envelope *msg)
     return vfs_mkdir(path) < 0 ? -1 : 0;
 }
 
+static int32_t sys_pmd_file_remove_handler(struct syscall_envelope *msg)
+{
+    char path[VFS_MAX_PATH];
+    if (msg->argc < 1 || pmd_copy_path(path, msg->args[0]) < 0)
+        return -1;
+    return vfs_remove(path) < 0 ? -1 : 0;
+}
+
 static void pmd_terminal_sink(char value)
 {
     terminal_write(&value, 1);
@@ -781,7 +789,14 @@ static int32_t syscall_invoke(struct syscall_envelope *msg)
         msg->number != SYS_PMD_FILE_WRITE &&
         msg->number != SYS_PMD_PACKAGE_LIST &&
         msg->number != SYS_PMD_PACKAGE_INSTALL &&
-        msg->number != SYS_PMD_PACKAGE_UPDATE)
+        msg->number != SYS_PMD_PACKAGE_UPDATE &&
+        /* FILE_LIST/MKDIR were missing here: every PMD app listing a
+         * folder (Files, the PMD editor's folder view) got -1 even
+         * though the handler was registered -- the file manager
+         * appeared empty everywhere. */
+        msg->number != SYS_PMD_FILE_LIST &&
+        msg->number != SYS_PMD_FILE_MKDIR &&
+        msg->number != SYS_PMD_FILE_REMOVE)
         return -1;
 
     if (msg->number >= SYSCALL_TABLE_SIZE)
@@ -867,6 +882,7 @@ void syscall_init(void)
     syscall_register_handler(SYS_PMD_PACKAGE_UPDATE, sys_pmd_package_update_handler, "pmd_package_update");
     syscall_register_handler(SYS_PMD_FILE_LIST, sys_pmd_file_list_handler, "pmd_file_list");
     syscall_register_handler(SYS_PMD_FILE_MKDIR, sys_pmd_file_mkdir_handler, "pmd_file_mkdir");
+    syscall_register_handler(SYS_PMD_FILE_REMOVE, sys_pmd_file_remove_handler, "pmd_file_remove");
 }
 
 void syscall_handler(struct regs *frame)

@@ -16,6 +16,9 @@
 #define BR_MAX_LINKS 9u
 #define BR_HIST_MAX 12u
 #define BR_VIEW_ROWS 16u
+#define BR_BOOKMARK_CAP 8u
+#define BR_BOOKMARK_PATH "/Temp/BOOKMARKS.TXT"
+#define BR_SEARCH_CAP 64u
 
 static char cur_url[BR_URL_CAP];
 static char url_input[BR_URL_CAP];
@@ -34,6 +37,18 @@ static uint32_t hist_count;
 static uint32_t hist_index;
 static uint32_t scroll_row;
 static const char *status_msg = "OK";
+
+/* Bookmarks: simple file-backed list (title + url per line, tab separated). */
+static char bookmark_titles[BR_BOOKMARK_CAP][40];
+static char bookmark_urls[BR_BOOKMARK_CAP][BR_URL_CAP];
+static uint32_t bookmark_count;
+
+/* Find-in-page state. */
+static char search_term[BR_SEARCH_CAP];
+static uint32_t search_len;
+static int search_active;
+static int editing_search;
+static uint32_t search_match_row; /* row of the last match, -1 if none */
 
 static uint32_t s_len(const char *s)
 {
@@ -133,6 +148,120 @@ static char decode_entity(const char *s, uint32_t *consumed)
     return '&';
 }
 
+/* ---- bookmarks ---------------------------------------------------------- */
+
+static int bookmark_find(const char *url)
+{
+    for (uint32_t k = 0; k < bookmark_count; ++k)
+        if (s_eq(bookmark_urls[k], url))
+            return (int)k;
+    return -1;
+}
+
+static void bookmark_save(void)
+{
+    char buf[512];
+    uint32_t pos = 0;
+    for (uint32_t k = 0; k < bookmark_count; ++k)
+    {
+        const char *t = bookmark_titles[k];
+        const char *u = bookmark_urls[k];
+        while (*t && pos + 1u < sizeof(buf))
+            buf[pos++] = *t++;
+        buf[pos++] = '\t';
+        while (*u && pos + 1u < sizeof(buf))
+            buf[pos++] = *u++;
+        buf[pos++] = '\n';
+    }
+    buf[pos] = '\0';
+    (void)pmd_file_write(BR_BOOKMARK_PATH, buf, pos);
+}
+
+static void bookmark_load(void)
+{
+    char buf[512];
+    int32_t rc = pmd_file_read(BR_BOOKMARK_PATH, buf, sizeof(buf) - 1u);
+    if (rc < 0)
+        return;
+    buf[rc] = '\0';
+    bookmark_count = 0;
+    uint32_t i = 0;
+    while (buf[i] && bookmark_count < BR_BOOKMARK_CAP)
+    {
+        /* title */
+        uint32_t tp = 0;
+        while (buf[i] && buf[i] != '\t' && tp + 1u < sizeof(bookmark_titles[0]))
+            bookmark_titles[bookmark_count][tp++] = buf[i++];
+        bookmark_titles[bookmark_count][tp] = '\0';
+        if (buf[i] == '\t')
+            ++i;
+        /* url */
+        uint32_t up = 0;
+        while (buf[i] && buf[i] != '\n' && up + 1u < sizeof(bookmark_urls[0]))
+            bookmark_urls[bookmark_count][up++] = buf[i++];
+        bookmark_urls[bookmark_count][up] = '\0';
+        if (buf[i] == '\n')
+            ++i;
+        ++bookmark_count;
+    }
+}
+
+/* ---- find in page ------------------------------------------------------- */
+
+/* Returns the row index of the next match of search_term in text_buf,
+ * starting at start_row and moving in dir (+1 forward, -1 backward),
+ * or -1 if no match. */
+static int find_next_match(int start_row, int dir)
+{
+    if (search_len == 0 || !text_buf[0])
+        return -1;
+    uint32_t lines = 1;
+    for (uint32_t i = 0; text_buf[i]; ++i)
+        if (text_buf[i] == '\n')
+            ++lines;
+    int row = start_row;
+    for (uint32_t tries = 0; tries < lines; ++tries)
+    {
+        if (row < 0)
+            row = (int)lines - 1;
+        else if ((uint32_t)row >= lines)
+            row = 0;
+        /* Extract the line text. */
+        uint32_t i = 0;
+        uint32_t r = 0;
+        while (text_buf[i] && r < (uint32_t)row)
+        {
+            if (text_buf[i] == '\n')
+                ++r;
+            ++i;
+        }
+        char line[128];
+        uint32_t lp = 0;
+        while (text_buf[i] && text_buf[i] != '\n' && lp + 1u < sizeof(line))
+            line[lp++] = text_buf[i++];
+        line[lp] = '\0';
+        /* Case-insensitive substring search. */
+        uint32_t li = 0;
+        while (line[li])
+        {
+            uint32_t k = 0;
+            while (k < search_len &&
+                   line[li + k] &&
+                   (line[li + k] == search_term[k] ||
+                    (line[li + k] >= 'A' && line[li + k] <= 'Z' &&
+                     line[li + k] + 32 == search_term[k]) ||
+                    (search_term[k] >= 'A' && search_term[k] <= 'Z' &&
+                     search_term[k] + 32 == line[li + k])))
+                ++k;
+            if (k == search_len)
+                return row;
+            ++li;
+        }
+        row += dir;
+    }
+    return -1;
+}
+
 static void render_html_to_text(const char *html)
 {
     uint32_t i = 0;
@@ -208,6 +337,50 @@ static void render_html_to_text(const char *html)
                 append_text(text_buf, &out, sizeof(text_buf), " * ");
                 col = 3u;
                 last_space = 1;
+            }
+            else if (tag_matches(tag, "p"))
+            {
+                if (out > 0 && text_buf[out - 1u] != '\n')
+                    append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                col = 0;
+                last_space = 1;
+            }
+            else if (tag_matches(tag, "blockquote"))
+            {
+                if (out > 0 && text_buf[out - 1u] != '\n')
+                    append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                append_text(text_buf, &out, sizeof(text_buf), "> ");
+                col = 2u;
+                last_space = 1;
+            }
+            else if (tag_matches(tag, "pre") || tag_matches(tag, "code"))
+            {
+                if (out > 0 && text_buf[out - 1u] != '\n')
+                    append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                append_text(text_buf, &out, sizeof(text_buf), "| ");
+                col = 2u;
+                last_space = 1;
+            }
+            else if (tag_matches(tag, "/pre") || tag_matches(tag, "/code"))
+            {
+                append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                col = 0;
+                last_space = 1;
+            }
+            else if (tag_matches(tag, "table") || tag_matches(tag, "tr") ||
+                     tag_matches(tag, "td") || tag_matches(tag, "th"))
+            {
+                if (out > 0 && text_buf[out - 1u] != '\n')
+                    append_ch(text_buf, &out, sizeof(text_buf), '\n');
+                append_text(text_buf, &out, sizeof(text_buf), "  | ");
+                col += 4u;
+                last_space = 1;
+            }
+            else if (tag_matches(tag, "div") || tag_matches(tag, "span") ||
+                     tag_matches(tag, "center") || tag_matches(tag, "font"))
+            {
+                /* Block-level / inline containers: no visible markup. */
             }
             else if (tag_matches(tag, "a") && link_count < BR_MAX_LINKS)
             {
@@ -337,7 +510,7 @@ static void load_url(const char *url, int push_hist)
             "<li><a href=\"about:sys\">System &amp; Graphics Info</a></li>"
             "<li><a href=\"about:help\">Keyboard Shortcuts &amp; Help</a></li>"
             "<li><a href=\"file:///Volumes/Disk0/README.TXT\">Disk0 README.TXT</a></li>"
-            "<br><p>Press 1-3 to follow a link, or g to open a URL.</p>");
+            "<br><p>Press 1-3 to follow a link, g to open a URL, s to find in page, m to bookmark.</p>");
         return;
     }
 
@@ -347,10 +520,16 @@ static void load_url(const char *url, int push_hist)
             "<title>Browser Help</title>"
             "<h1>Controls</h1>"
             "<li>g - edit URL / open file:// or about: page</li>"
+            "<li>O - open a local file path</li>"
             "<li>1-9 - follow numbered link on page</li>"
             "<li>b / f - back / forward in history</li>"
             "<li>j / k or Up/Down - scroll page</li>"
             "<li>r - reload current URL</li>"
+            "<li>s - find in page (n / N for next / prev match)</li>"
+            "<li>m - add current page to bookmarks</li>"
+            "<li>M - show bookmarks (1-9 to open one)</li>"
+            "<li>S - save page to /Temp/PAGE.TXT</li>"
+            "<li>c - clear search</li>"
             "<li>q / Esc - quit browser</li><br>"
             "<p><a href=\"about:proos\">Back to Home</a></p>");
         return;
@@ -444,6 +623,15 @@ static void render_page(void)
         append_ch(frame_buf, &pos, sizeof(frame_buf), '-');
     append_ch(frame_buf, &pos, sizeof(frame_buf), '\n');
 
+    /* Keep the view inside the page: count lines and clamp scroll_row. */
+    uint32_t total_lines = 1u;
+    for (uint32_t n = 0; text_buf[n]; ++n)
+        if (text_buf[n] == '\n')
+            ++total_lines;
+    uint32_t max_scroll = total_lines > BR_VIEW_ROWS ? total_lines - BR_VIEW_ROWS : 0u;
+    if (scroll_row > max_scroll)
+        scroll_row = max_scroll;
+
     /* Slice text_buf starting at scroll_row. */
     uint32_t i = 0;
     uint32_t row = 0;
@@ -470,7 +658,19 @@ static void render_page(void)
         append_ch(frame_buf, &pos, sizeof(frame_buf), '-');
     append_ch(frame_buf, &pos, sizeof(frame_buf), '\n');
     append_text(frame_buf, &pos, sizeof(frame_buf), status_msg);
-    append_text(frame_buf, &pos, sizeof(frame_buf), " | g:url 1-9:link b/f:hist r:rel q:exit\n");
+    if (search_active)
+    {
+        append_text(frame_buf, &pos, sizeof(frame_buf), " [find:");
+        append_text(frame_buf, &pos, sizeof(frame_buf), search_term);
+        append_text(frame_buf, &pos, sizeof(frame_buf), "]");
+    }
+    if (bookmark_count > 0)
+    {
+        append_text(frame_buf, &pos, sizeof(frame_buf), " [");
+        append_ch(frame_buf, &pos, sizeof(frame_buf), (char)('0' + bookmark_count));
+        append_text(frame_buf, &pos, sizeof(frame_buf), " bm]");
+    }
+    append_text(frame_buf, &pos, sizeof(frame_buf), " | g:url 1-9:link b/f:hist r:rel s:find m:bm O:file q:exit\n");
 
     pmd_tty_clear();
     (void)pmd_write(frame_buf, pos);
@@ -479,6 +679,7 @@ static void render_page(void)
 int main(void)
 {
     struct pmd_key_event ev;
+    bookmark_load();
     load_url("about:proos", 1);
     render_page();
 
@@ -515,6 +716,43 @@ int main(void)
             continue;
         }
 
+        if (editing_search)
+        {
+            if (code == PMD_KEY_ESCAPE)
+            {
+                editing_search = 0;
+                search_active = 0;
+            }
+            else if (ch == '\r' || ch == '\n')
+            {
+                search_term[search_len] = '\0';
+                editing_search = 0;
+                search_active = 1;
+                int match = find_next_match((int)scroll_row, 1);
+                if (match >= 0)
+                {
+                    scroll_row = (uint32_t)match;
+                    search_match_row = (uint32_t)match;
+                    status_msg = "Found";
+                }
+                else
+                {
+                    status_msg = "Not found";
+                }
+            }
+            else if ((ch == '\b' || ch == 0x7F) && search_len > 0)
+            {
+                search_term[--search_len] = '\0';
+            }
+            else if (ch >= 0x20 && ch <= 0x7E && search_len + 1u < BR_SEARCH_CAP)
+            {
+                search_term[search_len++] = ch;
+                search_term[search_len] = '\0';
+            }
+            render_page();
+            continue;
+        }
+
         if (ch == 'q' || code == PMD_KEY_ESCAPE)
             pmd_exit(0);
         else if (ch == 'g')
@@ -538,6 +776,141 @@ int main(void)
             uint32_t idx = (uint32_t)(ch - '1');
             if (idx < link_count && links[idx][0])
                 load_url(links[idx], 1);
+        }
+        else if (ch == 's')
+        {
+            editing_search = 1;
+            search_len = 0;
+            search_term[0] = '\0';
+            search_active = 0;
+            status_msg = "Find:";
+        }
+        else if (ch == 'n' && search_active)
+        {
+            int match = find_next_match((int)search_match_row + 1, 1);
+            if (match >= 0)
+            {
+                scroll_row = (uint32_t)match;
+                search_match_row = (uint32_t)match;
+                status_msg = "Found";
+            }
+            else
+            {
+                status_msg = "Not found";
+            }
+        }
+        else if (ch == 'N' && search_active)
+        {
+            int match = find_next_match((int)search_match_row > 0 ? (int)search_match_row - 1 : 0, -1);
+            if (match >= 0)
+            {
+                scroll_row = (uint32_t)match;
+                search_match_row = (uint32_t)match;
+                status_msg = "Found";
+            }
+            else
+            {
+                status_msg = "Not found";
+            }
+        }
+        else if (ch == 'S')
+        {
+            const char *save_path = "/Temp/PAGE.TXT";
+            if (pmd_file_write(save_path, text_buf, s_len(text_buf)) >= 0)
+                status_msg = "Saved to /Temp/PAGE.TXT";
+            else
+                status_msg = "Save failed";
+        }
+        else if (ch == 'm')
+        {
+            if (bookmark_count < BR_BOOKMARK_CAP && bookmark_find(cur_url) < 0)
+            {
+                s_copy(bookmark_titles[bookmark_count], sizeof(bookmark_titles[0]),
+                       page_title[0] ? page_title : cur_url);
+                s_copy(bookmark_urls[bookmark_count], sizeof(bookmark_urls[0]), cur_url);
+                ++bookmark_count;
+                bookmark_save();
+                status_msg = "Bookmark added";
+            }
+            else
+            {
+                status_msg = "Bookmark exists or list full";
+            }
+        }
+        else if (ch == 'M')
+        {
+            /* Show bookmarks list inline. */
+            uint32_t pos2 = 0;
+            frame_buf[0] = '\0';
+            append_text(frame_buf, &pos2, sizeof(frame_buf), "BOOKMARKS\n");
+            for (uint32_t k = 0; k < 62u; ++k)
+                append_ch(frame_buf, &pos2, sizeof(frame_buf), '-');
+            append_ch(frame_buf, &pos2, sizeof(frame_buf), '\n');
+            if (bookmark_count == 0)
+                append_text(frame_buf, &pos2, sizeof(frame_buf), "(none)\n");
+            else
+            {
+                for (uint32_t k = 0; k < bookmark_count; ++k)
+                {
+                    append_ch(frame_buf, &pos2, sizeof(frame_buf), (char)('1' + k));
+                    append_text(frame_buf, &pos2, sizeof(frame_buf), ". ");
+                    append_text(frame_buf, &pos2, sizeof(frame_buf), bookmark_titles[k]);
+                    append_text(frame_buf, &pos2, sizeof(frame_buf), "\n  ");
+                    append_text(frame_buf, &pos2, sizeof(frame_buf), bookmark_urls[k]);
+                    append_ch(frame_buf, &pos2, sizeof(frame_buf), '\n');
+                }
+            }
+            append_ch(frame_buf, &pos2, sizeof(frame_buf), '\n');
+            append_text(frame_buf, &pos2, sizeof(frame_buf), "1-9:open m:add q:back\n");
+            pmd_tty_clear();
+            (void)pmd_write(frame_buf, pos2);
+            for (;;)
+            {
+                if (pmd_tty_read_wait(&ev) < 0)
+                    pmd_exit(1);
+                ch = (char)ev.ch;
+                code = ev.code;
+                if (ch == 'q' || code == PMD_KEY_ESCAPE)
+                    break;
+                if (ch >= '1' && ch <= '9')
+                {
+                    uint32_t bidx = (uint32_t)(ch - '1');
+                    if (bidx < bookmark_count && bookmark_urls[bidx][0])
+                    {
+                        load_url(bookmark_urls[bidx], 1);
+                        render_page();
+                        goto after_bookmarks;
+                    }
+                }
+                if (ch == 'm')
+                {
+                    if (bookmark_count < BR_BOOKMARK_CAP && bookmark_find(cur_url) < 0)
+                    {
+                        s_copy(bookmark_titles[bookmark_count], sizeof(bookmark_titles[0]),
+                               page_title[0] ? page_title : cur_url);
+                        s_copy(bookmark_urls[bookmark_count], sizeof(bookmark_urls[0]), cur_url);
+                        ++bookmark_count;
+                        bookmark_save();
+                        status_msg = "Bookmark added";
+                    }
+                }
+            }
+        after_bookmarks:
+            render_page();
+        }
+        else if (ch == 'O')
+        {
+            editing_url = 1;
+            url_input[0] = '\0';
+            url_input_len = 0;
+            status_msg = "Open file:// or about: page";
+        }
+        else if (ch == 'c')
+        {
+            search_active = 0;
+            search_len = 0;
+            search_term[0] = '\0';
+            status_msg = "Search cleared";
         }
         render_page();
     }

@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     cmd = [
         "qemu-system-i386",
-        "-m", "16",  # proOS targets a 16 MiB machine (see kernel/memory.c)
+        "-m", "256",  # proOS targets a 256 MiB machine (see kernel/memory.c)
         "-vga", "none",
         "-device", "virtio-gpu-pci",
         "-drive", f"format=raw,file={img}",

@@ -63,6 +63,11 @@ Apps in Ring 3 cannot call VFS directly; they use syscalls
 | `pmd_file_list` (30) | list a folder | any path starting with `/`, no `..` |
 | `pmd_file_mkdir` (31) | make a folder | same as write |
 
+These numbers must also be in the Ring-3 allowlist in
+`syscall_invoke` (`kernel/syscall.c`); listing/mkdir were missing there,
+so every PMD app folder listing returned -1 and the file manager showed
+empty folders everywhere, even though kernel `ls` worked.
+
 So the file manager (`apps/files.c`) *reads* anywhere — that is how it
 shows Disk0 — but can only *create folders* under `/Users/`, `/Temp/` and
 `/Volumes/`.
@@ -113,26 +118,26 @@ bundled `.PMD` apps and a sample page in it, laid out as
 `NAME.EXT` files and `APP.PMD/` folders containing `MANIFEST.INI` and
 `BIN/APP.ELF`.
 
-## 3. Fitting in 16 MiB of RAM
+## 3. Fitting in 256 MiB of RAM
 
-proOS is built for a machine with **16 MiB** of RAM (both QEMU launch
-targets and the smoke test now pass `-m 16`). Where it goes
+proOS is built for a machine with **256 MiB** of RAM (both QEMU launch
+targets and the smoke test now pass `-m 256`). Where it goes
 (`kernel/link.ld`, `kernel/memory.c`, `boot/stage2.asm`):
 
 | Area | Addresses | Size | What |
 |---|---|---|---|
 | BIOS + low memory | `0x0–0x100000` | 1 MiB | boot code at `0x7C00`, stage 2 at `0x7E00`, buffers |
 | Kernel image | `0x100000` … ~`0x240000` | ~1.4 MiB | code, data, BSS (zeroed by crt0) |
-| FAT16 image copy | `0x280000` | 256 KiB | the boot disk, loaded by stage 2 |
+| FAT16 image copy | `0x300000` | 256 KiB | the boot disk, loaded by stage 2 |
 | Early PM stack | top `0x2C0000` | small | stack until processes start |
-| **Heap** | `0x300000–0x1000000` | **13 MiB** | everything allocated with `kalloc` |
+| **Heap** | `0x400000–0xF000000` | **236 MiB** | everything allocated with `kalloc` |
+| Reserved | `0xF000000–0x10000000` | 16 MiB | unused headroom |
 
-Rules that keep it inside 16 MiB:
+Rules that keep it inside 256 MiB:
 
-- **The heap is sized to the RAM that exists.** It used to claim 16 MiB
-  starting at 3 MiB, i.e. up to 19 MiB — past the end of physical RAM.
-  It is now 13 MiB (`HEAP_SIZE_BYTES 0x00D00000`), so the last heap byte
-  is the last RAM byte. The allocator (`kernel/memory.c`) is a bump
+- **The heap is sized to the RAM that exists.** It is 237 MiB
+  (`HEAP_SIZE_BYTES 0x0F000000u - 0x00400000u`), so the last heap byte
+  stays inside RAM with 16 MiB to spare. The allocator (`kernel/memory.c`) is a bump
   allocator with a free list: freed blocks go back on the list and
   neighbours merge, so short-lived allocations (file reads, BMP icon
   decode) do not leak.
@@ -151,7 +156,7 @@ Rules that keep it inside 16 MiB:
 - **Nothing caches the whole disk.** FAT16 reads go cluster-by-cluster
   from the memory image; listings stream into a caller buffer.
 
-To use more than 16 MiB someday: teach stage 2 to ask the BIOS for the
+To use more RAM someday: teach stage 2 to ask the BIOS for the
 memory map (INT 15h E820), pass the real size in the boot-info block at
 `0xFE00`, and size the heap from that instead of the constant.
 
